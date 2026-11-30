@@ -476,6 +476,7 @@ private final class KeyCapView: UIView {
         label.textColor = .white
         addSubview(label)
         title = key.label
+        label.text = key.label // didSet doesn't run inside init
         restyle()
     }
 
