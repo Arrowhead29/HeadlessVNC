@@ -7,15 +7,14 @@ jobs:
       - uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: latest-stable
-      - name: Duo API surface
+      - name: Duo API declarations
         run: |
-          xcodebuild -version
-          SDK=$(xcrun --sdk iphoneos --show-sdk-path); echo "SDK=$SDK"
-          for fw in SwiftUI SwiftUICore UIKit; do
-            for f in $(find "$SDK/System/Library/Frameworks/$fw.framework" -name "arm64e-apple-ios.swiftinterface" 2>/dev/null); do
-              echo "===== $f"
-              grep -n -i -E "hinge|ReservedRegion|reservedRegion|sceneAccessor|ArrangementView|arrangementViewStyle|toolbarVerticalEdge|verticalBarEdge" "$f" | cut -c1-400 | head -150
-            done
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          CORE="$SDK/System/Library/Frameworks/SwiftUICore.framework/Modules/SwiftUICore.swiftmodule/arm64e-apple-ios.swiftinterface"
+          UIK="$SDK/System/Library/Frameworks/UIKit.framework/Modules/UIKit.swiftmodule/arm64e-apple-ios.swiftinterface"
+          show() { echo "===== $3 [$1-$2]"; sed -n "$1,$2p" "$3" | cut -c1-300; }
+          for pat in "public struct ReservedRegion" "public func reservedRegions" "public struct DeviceHinge " "public struct DeviceHingeContext" "public func onHingeChange"; do
+            for n in $(grep -n "$pat" "$CORE" | cut -d: -f1); do show $((n-4)) $((n+40)) "$CORE"; done
           done
-          echo "===== UIKit headers"
-          grep -rn -i -E "hinge|ReservedRegion" "$SDK/System/Library/Frameworks/UIKit.framework/Headers" | cut -c1-300 | head -120
+          for n in $(grep -n "public struct ReservedRegion\|public func reservedRegions" "$UIK" | cut -d: -f1); do show $((n-4)) $((n+30)) "$UIK"; done
+          for h in UIHinge.h UIHingeInteraction.h UIViewReservedRegion.h; do echo "===== $h"; cat "$SDK/System/Library/Frameworks/UIKit.framework/Headers/$h" | cut -c1-300; done
