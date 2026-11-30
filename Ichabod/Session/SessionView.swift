@@ -298,24 +298,7 @@ struct SessionToolbar: View {
     private var zoomMenu: some View {
         Menu {
             Button("Fit to Screen", systemImage: "arrow.down.right.and.arrow.up.left") { model.fitToScreen() }
-            Section("Windows Magnifier") {
-                Button("Zoom In on PC", systemImage: "plus.magnifyingglass") {
-                    model.sendCombo([KeySym.superL, UInt32(UInt8(ascii: "="))])
-                }
-                Button("Zoom Out on PC", systemImage: "minus.magnifyingglass") {
-                    model.sendCombo([KeySym.superL, UInt32(UInt8(ascii: "-"))])
-                }
-                Button("Docked View", systemImage: "rectangle.tophalf.inset.filled") {
-                    model.sendCombo([KeySym.controlL, KeySym.altL, UInt32(UInt8(ascii: "d"))])
-                }
-                Button("Full Screen View", systemImage: "rectangle.inset.filled") {
-                    model.sendCombo([KeySym.controlL, KeySym.altL, UInt32(UInt8(ascii: "f"))])
-                }
-                Button("Turn Off Magnifier", systemImage: "xmark.circle") {
-                    model.sendCombo([KeySym.superL, KeySym.escape])
-                }
-            }
-            Section("Zoom in Ichabod") {
+            Section("Zoom Around Pointer") {
                 Button("150%") { model.setZoom(1.5) }
                 Button("200%") { model.setZoom(2) }
                 Button("300%") { model.setZoom(3) }
