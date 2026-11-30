@@ -6,6 +6,8 @@ protocol RFBClientDelegate: AnyObject {
     func rfbClient(_ client: RFBClient, didResizeTo width: Int, height: Int)
     func rfbClientDidUpdateFramebuffer(_ client: RFBClient)
     func rfbClient(_ client: RFBClient, didReceiveCursor cursor: RemoteCursor?)
+    /// Monitor layout inside the framebuffer (TightVNC DesktopConfiguration or ExtendedDesktopSize).
+    func rfbClient(_ client: RFBClient, didReceiveScreens screens: [RemoteScreen])
     func rfbClient(_ client: RFBClient, didReceiveClipboard text: String)
     func rfbClientDidRingBell(_ client: RFBClient)
 }
@@ -355,11 +357,34 @@ final class RFBClient {
                 resizeFramebuffer(width: w, height: h)
                 continue
             case RFBEncoding.extendedDesktopSize:
-                let screens = Int(try r.u8())
-                try r.skip(3 + screens * 16)
+                let count = Int(try r.u8())
+                try r.skip(3)
+                var screens: [RemoteScreen] = []
+                for _ in 0..<count {
+                    _ = try r.u32() // screen id
+                    let sx = Int(try r.u16()), sy = Int(try r.u16())
+                    let sw = Int(try r.u16()), sh = Int(try r.u16())
+                    _ = try r.u32() // flags
+                    screens.append(RemoteScreen(x: sx, y: sy, width: sw, height: sh))
+                }
                 if w != framebuffer.width || h != framebuffer.height {
                     resizeFramebuffer(width: w, height: h)
                 }
+                delegate?.rfbClient(self, didReceiveScreens: screens)
+                continue
+            case RFBEncoding.desktopConfiguration:
+                let count = Int(try r.u8())
+                try r.skip(3)
+                var screens: [RemoteScreen] = []
+                for _ in 0..<count {
+                    let sx = Int(try r.u16()), sy = Int(try r.u16())
+                    let sw = Int(try r.u16()), sh = Int(try r.u16())
+                    screens.append(RemoteScreen(x: sx, y: sy, width: sw, height: sh))
+                }
+                if w != framebuffer.width || h != framebuffer.height {
+                    resizeFramebuffer(width: w, height: h)
+                }
+                delegate?.rfbClient(self, didReceiveScreens: screens)
                 continue
             case RFBEncoding.cursor:
                 try readCursor(r, hotX: x, hotY: y, width: w, height: h)
@@ -447,6 +472,7 @@ final class RFBClient {
             RFBEncoding.copyRect,
             RFBEncoding.rre,
             RFBEncoding.raw,
+            RFBEncoding.desktopConfiguration,
             RFBEncoding.desktopSize,
             RFBEncoding.extendedDesktopSize,
             RFBEncoding.cursor,

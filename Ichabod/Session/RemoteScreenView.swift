@@ -15,6 +15,15 @@ final class RemoteScreenView: MTKView {
     var keyboardInset: CGFloat = 0 {
         didSet { clampOffset(); setNeedsDisplay() }
     }
+    /// The part of the framebuffer to show (one monitor), in framebuffer pixels. nil = everything.
+    var region: CGRect? {
+        didSet {
+            guard region != oldValue else { return }
+            zoomLevel = 1
+            clampOffset()
+            setNeedsDisplay()
+        }
+    }
     /// Pointer position in framebuffer pixels.
     var cursorPosition: CGPoint = .zero {
         didSet { if cursorPosition != oldValue { setNeedsDisplay() } }
@@ -63,10 +72,20 @@ final class RemoteScreenView: MTKView {
 
     // MARK: Viewport math
 
-    var framebufferSize: CGSize {
+    private var fullFramebufferRect: CGRect {
         guard let fb = framebuffer, fb.width > 0 else { return .zero }
-        return CGSize(width: fb.width, height: fb.height)
+        return CGRect(x: 0, y: 0, width: fb.width, height: fb.height)
     }
+
+    /// The framebuffer area actually on screen: the selected monitor, or the whole desktop.
+    var visibleRegion: CGRect {
+        let full = fullFramebufferRect
+        guard let region, region.width > 0, region.height > 0, full.contains(region) else { return full }
+        return region
+    }
+
+    /// Size of what's displayed (the selected monitor or the whole desktop), in pixels.
+    var framebufferSize: CGSize { visibleRegion.size }
 
     private var safeRect: CGRect {
         bounds.inset(by: safeAreaInsets)
@@ -93,15 +112,17 @@ final class RemoteScreenView: MTKView {
     private var maxZoom: CGFloat { max(1, 4 / fitScale) }
 
     func viewPoint(fromFramebuffer p: CGPoint) -> CGPoint {
-        CGPoint(x: offset.x + p.x * scale, y: offset.y + p.y * scale)
+        let origin = visibleRegion.origin
+        return CGPoint(x: offset.x + (p.x - origin.x) * scale, y: offset.y + (p.y - origin.y) * scale)
     }
 
     func framebufferPoint(fromView p: CGPoint) -> CGPoint {
         let s = scale
-        let size = framebufferSize
-        let x = (p.x - offset.x) / s
-        let y = (p.y - offset.y) / s
-        return CGPoint(x: min(max(0, x), max(0, size.width - 1)), y: min(max(0, y), max(0, size.height - 1)))
+        let r = visibleRegion
+        let x = r.minX + (p.x - offset.x) / s
+        let y = r.minY + (p.y - offset.y) / s
+        return CGPoint(x: min(max(r.minX, x), max(r.minX, r.maxX - 1)),
+                       y: min(max(r.minY, y), max(r.minY, r.maxY - 1)))
     }
 
     func clampOffset() {
@@ -281,15 +302,16 @@ final class ScreenRenderer: NSObject, MTKViewDelegate {
         }
     }
 
-    private func quad(_ r: CGRect, in size: CGSize) -> [QuadVertex] {
+    private func quad(_ r: CGRect, uv: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1), in size: CGSize) -> [QuadVertex] {
         func ndc(_ x: CGFloat, _ y: CGFloat) -> SIMD2<Float> {
             SIMD2(Float(x / size.width * 2 - 1), Float(1 - y / size.height * 2))
         }
+        let u0 = Float(uv.minX), u1 = Float(uv.maxX), v0 = Float(uv.minY), v1 = Float(uv.maxY)
         return [
-            QuadVertex(position: ndc(r.minX, r.minY), uv: SIMD2(0, 0)),
-            QuadVertex(position: ndc(r.minX, r.maxY), uv: SIMD2(0, 1)),
-            QuadVertex(position: ndc(r.maxX, r.minY), uv: SIMD2(1, 0)),
-            QuadVertex(position: ndc(r.maxX, r.maxY), uv: SIMD2(1, 1)),
+            QuadVertex(position: ndc(r.minX, r.minY), uv: SIMD2(u0, v0)),
+            QuadVertex(position: ndc(r.minX, r.maxY), uv: SIMD2(u0, v1)),
+            QuadVertex(position: ndc(r.maxX, r.minY), uv: SIMD2(u1, v0)),
+            QuadVertex(position: ndc(r.maxX, r.maxY), uv: SIMD2(u1, v1)),
         ]
     }
 
@@ -305,9 +327,12 @@ final class ScreenRenderer: NSObject, MTKViewDelegate {
         let size = view.bounds.size
         if let texture, size.width > 0, size.height > 0 {
             let s = screen.scale
+            let region = screen.visibleRegion
             let rect = CGRect(origin: screen.offset,
-                              size: CGSize(width: CGFloat(texture.width) * s, height: CGFloat(texture.height) * s))
-            let verts = quad(rect, in: size)
+                              size: CGSize(width: region.width * s, height: region.height * s))
+            let tw = CGFloat(texture.width), th = CGFloat(texture.height)
+            let uv = CGRect(x: region.minX / tw, y: region.minY / th, width: region.width / tw, height: region.height / th)
+            let verts = quad(rect, uv: uv, in: size)
             encoder.setRenderPipelineState(screenPipeline)
             verts.withUnsafeBytes { encoder.setVertexBytes($0.baseAddress!, length: $0.count, index: 0) }
             encoder.setFragmentTexture(texture, index: 0)

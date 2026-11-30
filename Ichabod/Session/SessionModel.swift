@@ -29,6 +29,10 @@ final class SessionModel: Identifiable {
     /// Desktop on the top half, PC keyboard or trackpad on the bottom half.
     var laptopMode = UserDefaults.standard.bool(forKey: AppSettings.laptopModeKey)
     var deckPage: DeckPage = .keyboard
+    /// Monitors reported by the server (empty if it doesn't say).
+    var screens: [RemoteScreen] = []
+    /// Index into `screens` being shown, or nil for the whole desktop.
+    var selectedScreen: Int?
 
     @ObservationIgnored private(set) var client: RFBClient?
     @ObservationIgnored weak var canvas: SessionCanvasView?
@@ -62,6 +66,7 @@ final class SessionModel: Identifiable {
     func attach(canvas: SessionCanvasView) {
         self.canvas = canvas
         if let client { canvas.screen.attach(framebuffer: client.framebuffer) }
+        applyScreenSelection(recenterPointer: false)
     }
 
     func connect() {
@@ -124,12 +129,68 @@ final class SessionModel: Identifiable {
 
     // MARK: Pointer
 
+    /// Pointer limits: the selected monitor, or the whole desktop.
+    private var pointerBounds: CGRect? {
+        guard let fb = client?.framebuffer, fb.width > 0 else { return nil }
+        let full = CGRect(x: 0, y: 0, width: fb.width, height: fb.height)
+        if let i = selectedScreen, screens.indices.contains(i) {
+            let r = screens[i].rect.intersection(full)
+            if !r.isNull, r.width > 0, r.height > 0 { return r }
+        }
+        return full
+    }
+
     func movePointer(to p: CGPoint) {
-        guard let fb = client?.framebuffer, fb.width > 0 else { return }
-        pointer = CGPoint(x: min(max(0, p.x), CGFloat(fb.width - 1)),
-                          y: min(max(0, p.y), CGFloat(fb.height - 1)))
+        guard let b = pointerBounds else { return }
+        pointer = CGPoint(x: min(max(b.minX, p.x), b.maxX - 1),
+                          y: min(max(b.minY, p.y), b.maxY - 1))
         screen?.cursorPosition = pointer
         sendPointer()
+    }
+
+    // MARK: Monitors
+
+    private var displayPreferenceKey: String { "display.\(host.id.uuidString)" }
+
+    /// Show one monitor (index into `screens`), or the whole desktop (nil). Remembered per computer.
+    func selectScreen(_ index: Int?) {
+        let valid = index.flatMap { screens.indices.contains($0) ? $0 : nil }
+        selectedScreen = valid
+        if persist {
+            if let i = valid {
+                let s = screens[i]
+                UserDefaults.standard.set([s.x, s.y, s.width, s.height, i], forKey: displayPreferenceKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: displayPreferenceKey)
+            }
+        }
+        applyScreenSelection(recenterPointer: true)
+    }
+
+    private func applyScreenSelection(recenterPointer: Bool) {
+        if let i = selectedScreen, screens.indices.contains(i) {
+            screen?.region = screens[i].rect
+        } else {
+            screen?.region = nil
+        }
+        if recenterPointer, let b = pointerBounds, !b.contains(pointer) || selectedScreen != nil {
+            movePointer(to: CGPoint(x: b.midX, y: b.midY))
+        }
+    }
+
+    /// Re-picks the remembered monitor when the server reports its layout.
+    private func restoreScreenPreference() {
+        guard screens.count > 1,
+              let saved = UserDefaults.standard.array(forKey: displayPreferenceKey) as? [Int],
+              saved.count == 5 else {
+            selectedScreen = nil
+            applyScreenSelection(recenterPointer: false)
+            return
+        }
+        let match = screens.firstIndex { $0.x == saved[0] && $0.y == saved[1] && $0.width == saved[2] && $0.height == saved[3] }
+            ?? (screens.indices.contains(saved[4]) ? saved[4] : nil)
+        selectedScreen = match
+        applyScreenSelection(recenterPointer: true)
     }
 
     func setButton(_ button: UInt8, down: Bool) {
@@ -301,6 +362,7 @@ extension SessionModel: RFBClientDelegate {
             }
             self.screen?.cursorPosition = self.pointer
             self.screen?.framebufferDidResize()
+            self.applyScreenSelection(recenterPointer: false)
         }
     }
 
@@ -316,6 +378,16 @@ extension SessionModel: RFBClientDelegate {
             self.redrawPending = false
             self.redrawLock.unlock()
             self.screen?.setNeedsDisplay()
+        }
+    }
+
+    func rfbClient(_ client: RFBClient, didReceiveScreens screens: [RemoteScreen]) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, client === self.client else { return }
+            let usable = screens.filter { $0.width > 0 && $0.height > 0 }
+            guard usable != self.screens else { return }
+            self.screens = usable
+            self.restoreScreenPreference()
         }
     }
 

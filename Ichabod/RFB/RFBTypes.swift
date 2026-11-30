@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 
 /// RFB encoding numbers (real and pseudo).
 enum RFBEncoding {
@@ -9,6 +10,7 @@ enum RFBEncoding {
     static let tight: Int32 = 7
     static let zrle: Int32 = 16
 
+    static let desktopConfiguration: Int32 = -222   // TightVNC: framebuffer size + monitor layout
     static let desktopSize: Int32 = -223
     static let lastRect: Int32 = -224
     static let cursor: Int32 = -239
@@ -212,6 +214,16 @@ final class PixelScratch {
         pointer.initialize(repeating: 0, count: newCapacity)
         capacity = newCapacity
     }
+}
+
+/// One physical monitor inside the remote framebuffer, in framebuffer pixels.
+struct RemoteScreen: Hashable {
+    let x: Int
+    let y: Int
+    let width: Int
+    let height: Int
+
+    var rect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
 }
 
 /// A cursor shape sent by the server (Cursor pseudo-encoding), as premultiplied BGRA.

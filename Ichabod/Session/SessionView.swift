@@ -195,6 +195,19 @@ struct SessionToolbar: View {
                 }
                 .accessibilityLabel("Laptop mode")
                 Group {
+                    if model.screens.count > 1 {
+                        Menu {
+                            Picker("Display", selection: displaySelection) {
+                                Text("All Displays").tag(-1)
+                                ForEach(Array(model.screens.enumerated()), id: \.offset) { index, screen in
+                                    Text("Display \(index + 1)  (\(screen.width)×\(screen.height))").tag(index)
+                                }
+                            }
+                        } label: {
+                            icon("display.2")
+                        }
+                        .accessibilityLabel("Displays")
+                    }
                     Menu {
                         Picker("Input mode", selection: $model.inputMode) {
                             ForEach(InputMode.allCases) { mode in
@@ -245,6 +258,13 @@ struct SessionToolbar: View {
         .overlay(Capsule().strokeBorder(.white.opacity(0.12)))
         .foregroundStyle(.white)
         .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
+    }
+
+    private var displaySelection: Binding<Int> {
+        Binding(
+            get: { model.selectedScreen ?? -1 },
+            set: { model.selectScreen($0 < 0 ? nil : $0) }
+        )
     }
 
     private var keyboardSymbol: String {
