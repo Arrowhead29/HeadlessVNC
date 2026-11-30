@@ -69,8 +69,6 @@ jobs:
     timeout-minutes: 45
     env:
       BUNDLE_ID: app.ichabod.ios
-      APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
-      APP_STORE_CONNECT_KEY_IDENTIFIER: ${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}
       APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
       CERTIFICATE_PRIVATE_KEY: ${{ secrets.CERTIFICATE_PRIVATE_KEY }}
     steps:
@@ -80,13 +78,55 @@ jobs:
         with:
           xcode-version: latest-stable
 
+      # Trims stray whitespace from the IDs and checks each secret's shape (never prints values).
       - name: Check secrets
+        env:
+          RAW_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          RAW_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}
         run: |
-          missing=0
-          for v in APP_STORE_CONNECT_ISSUER_ID APP_STORE_CONNECT_KEY_IDENTIFIER APP_STORE_CONNECT_PRIVATE_KEY CERTIFICATE_PRIVATE_KEY; do
-            if [ -z "${!v}" ]; then echo "::error::Missing repository secret $v (see README, 'TestFlight setup')"; missing=1; fi
-          done
-          exit $missing
+          fail=0
+          ISSUER=$(printf '%s' "$RAW_ISSUER_ID" | tr -d '[:space:]')
+          KEYID=$(printf '%s' "$RAW_KEY_ID" | tr -d '[:space:]')
+          [ -n "$ISSUER" ] && echo "::add-mask::$ISSUER"
+          [ -n "$KEYID" ] && echo "::add-mask::$KEYID"
+          [ "$ISSUER" != "$RAW_ISSUER_ID" ] && echo "Removed stray spaces/newlines from APP_STORE_CONNECT_ISSUER_ID"
+          [ "$KEYID" != "$RAW_KEY_ID" ] && echo "Removed stray spaces/newlines from APP_STORE_CONNECT_KEY_IDENTIFIER"
+
+          uuid='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+          keyid='^[A-Z0-9]{10}$'
+          if [ -z "$ISSUER" ]; then
+            echo "::error::Missing secret APP_STORE_CONNECT_ISSUER_ID"; fail=1
+          elif [[ ! "$ISSUER" =~ $uuid ]]; then
+            if [[ "$ISSUER" =~ $keyid ]]; then
+              echo "::error::APP_STORE_CONNECT_ISSUER_ID contains a Key ID. The Issuer ID and Key ID secrets look swapped."
+            else
+              echo "::error::APP_STORE_CONNECT_ISSUER_ID should be a 36-character ID (8-4-4-4-12 with dashes); it is ${#ISSUER} characters."
+            fi
+            fail=1
+          else
+            echo "Issuer ID format OK"
+          fi
+          if [ -z "$KEYID" ]; then
+            echo "::error::Missing secret APP_STORE_CONNECT_KEY_IDENTIFIER"; fail=1
+          elif [[ ! "$KEYID" =~ $keyid ]]; then
+            echo "::error::APP_STORE_CONNECT_KEY_IDENTIFIER should be 10 capital letters/digits; it is ${#KEYID} characters."; fail=1
+          else
+            echo "Key ID format OK"
+          fi
+          if grep -q -- "-----BEGIN PRIVATE KEY-----" <<< "$APP_STORE_CONNECT_PRIVATE_KEY" && grep -q -- "-----END PRIVATE KEY-----" <<< "$APP_STORE_CONNECT_PRIVATE_KEY"; then
+            echo "API .p8 key format OK"
+          else
+            echo "::error::APP_STORE_CONNECT_PRIVATE_KEY should be the whole .p8 file, including the BEGIN PRIVATE KEY and END PRIVATE KEY lines."; fail=1
+          fi
+          if grep -q -- "-----BEGIN RSA PRIVATE KEY-----" <<< "$CERTIFICATE_PRIVATE_KEY" && grep -q -- "-----END RSA PRIVATE KEY-----" <<< "$CERTIFICATE_PRIVATE_KEY"; then
+            echo "Signing key format OK"
+          else
+            echo "::error::CERTIFICATE_PRIVATE_KEY should be the whole ichabod_signing_key file (not .pub), including the BEGIN RSA PRIVATE KEY and END RSA PRIVATE KEY lines."; fail=1
+          fi
+
+          echo "APP_STORE_CONNECT_ISSUER_ID=$ISSUER" >> "$GITHUB_ENV"
+          echo "APP_STORE_CONNECT_KEY_IDENTIFIER=$KEYID" >> "$GITHUB_ENV"
+          exit $fail
 
       - name: Install Codemagic CLI tools
         run: pipx install codemagic-cli-tools
