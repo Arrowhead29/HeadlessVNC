@@ -21,6 +21,8 @@ final class RFBClient {
         var password: String?
         var quality: StreamQuality
         var shared = true
+        /// Tried in order if `host` can't be reached (e.g. the home router's public address).
+        var alternates: [(host: String, port: UInt16)] = []
     }
 
     enum State {
@@ -62,9 +64,20 @@ final class RFBClient {
             self.makeStream = makeStream
         } else {
             self.makeStream = { cfg in
-                let s = NWByteStream(host: cfg.host, port: cfg.port)
-                try s.open(timeout: 12)
-                return s
+                // With an away address, give the home address a short head start, then fall back.
+                let attempts = [(cfg.host, cfg.port, cfg.alternates.isEmpty ? 12.0 : 3.0)]
+                    + cfg.alternates.map { ($0.host, $0.port, 12.0) }
+                var lastError: Error = RFBError.timeout
+                for (host, port, timeout) in attempts {
+                    let s = NWByteStream(host: host, port: port)
+                    do {
+                        try s.open(timeout: timeout)
+                        return s
+                    } catch {
+                        lastError = error
+                    }
+                }
+                throw lastError
             }
         }
     }

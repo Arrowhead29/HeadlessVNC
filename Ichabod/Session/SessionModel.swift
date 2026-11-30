@@ -74,12 +74,16 @@ final class SessionModel: Identifiable {
         client?.delegate = nil
         client?.stop()
         phase = .connecting("Connecting to \(host.displayName)…")
-        let config = RFBClient.Config(
+        var config = RFBClient.Config(
             host: host.address,
             port: UInt16(clamping: host.port),
             password: password,
             quality: host.quality
         )
+        if host.hasAwayAddress {
+            config.alternates = [(host.awayAddress.trimmingCharacters(in: .whitespaces),
+                                  UInt16(clamping: host.awayPort ?? host.port))]
+        }
         let c = RFBClient(config: config)
         c.delegate = self
         client = c
@@ -138,7 +142,7 @@ final class SessionModel: Identifiable {
     }
 
     private func takeSnapshot() {
-        guard hasConnectedOnce, phase == .connected, let fb = client?.framebuffer,
+        guard onSnapshot != nil, hasConnectedOnce, phase == .connected, let fb = client?.framebuffer,
               let image = fb.snapshot(maxWidth: 640) else { return }
         onSnapshot?(image)
     }

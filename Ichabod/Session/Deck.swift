@@ -9,22 +9,24 @@ struct DeckView: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            HStack(spacing: 12) {
+            ZStack {
                 Picker("Deck", selection: $model.deckPage) {
                     Label("Keyboard", systemImage: "keyboard").tag(DeckPage.keyboard)
                     Label("Trackpad", systemImage: "rectangle.and.hand.point.up.left").tag(DeckPage.trackpad)
                 }
                 .pickerStyle(.segmented)
                 .frame(maxWidth: 300)
-                Spacer(minLength: 0)
-                Button {
-                    model.setLaptopMode(false)
-                } label: {
-                    Image(systemName: "chevron.down.circle.fill")
-                        .font(.title2)
-                        .symbolRenderingMode(.hierarchical)
+                HStack {
+                    Spacer()
+                    Button {
+                        model.setLaptopMode(false)
+                    } label: {
+                        Image(systemName: "chevron.down.circle.fill")
+                            .font(.title2)
+                            .symbolRenderingMode(.hierarchical)
+                    }
+                    .accessibilityLabel("Close laptop mode")
                 }
-                .accessibilityLabel("Close laptop mode")
             }
             .padding(.horizontal, 12)
             .padding(.top, 8)

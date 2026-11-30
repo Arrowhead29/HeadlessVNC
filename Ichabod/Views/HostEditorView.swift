@@ -8,6 +8,7 @@ struct HostEditorView: View {
     @State private var addressText: String
     @State private var portText: String
     @State private var password: String
+    @State private var awayText: String
     let isNew: Bool
 
     init(host: Host, isNew: Bool) {
@@ -16,6 +17,7 @@ struct HostEditorView: View {
         _addressText = State(initialValue: host.address)
         _portText = State(initialValue: String(host.port))
         _password = State(initialValue: Keychain.password(for: host.id) ?? "")
+        _awayText = State(initialValue: host.hasAwayAddress ? host.awayEndpointDescription : "")
     }
 
     private var canSave: Bool {
@@ -37,6 +39,17 @@ struct HostEditorView: View {
                     Text("Computer")
                 } footer: {
                     Text("VNC servers listen on port 5900 by default. You can also type an address like 192.168.1.20:5901.")
+                }
+
+                Section {
+                    TextField("Public IP or host name with port", text: $awayText)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                } header: {
+                    Text("Away From Home")
+                } footer: {
+                    Text("Optional. Ichabod tries the home address first, then this one. Forward a port on your router to this PC's port 5900, then enter your home's public IP and that port, like 203.0.113.7:49152.")
                 }
 
                 Section {
@@ -86,6 +99,15 @@ struct HostEditorView: View {
         let port = parsed.port ?? Int(portText.trimmingCharacters(in: .whitespaces)) ?? 5900
         host.port = min(max(port, 1), 65535)
         host.name = host.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let away = awayText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if away.isEmpty {
+            host.awayAddress = ""
+            host.awayPort = nil
+        } else {
+            let parsed = Host.parseAddress(away)
+            host.awayAddress = parsed.host
+            host.awayPort = parsed.port.map { min(max($0, 1), 65535) }
+        }
         Keychain.setPassword(host.rememberPassword ? password : nil, for: host.id)
         store.upsert(host)
         dismiss()

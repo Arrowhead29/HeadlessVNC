@@ -74,11 +74,7 @@ struct HostListView: View {
         session = SessionModel(
             host: host,
             persist: true,
-            onConnected: { store.markConnected(host.id) },
-            onSnapshot: { image in
-                ThumbnailStore.save(image, for: host.id)
-                store.thumbnailVersion += 1
-            }
+            onConnected: { store.markConnected(host.id) }
         )
     }
 
@@ -88,7 +84,6 @@ struct HostListView: View {
                 ForEach(store.sortedHosts) { host in
                     Button { connect(host) } label: {
                         HostCard(host: host)
-                            .id("\(host.id)-\(store.thumbnailVersion)")
                     }
                     .buttonStyle(.plain)
                     .contextMenu {
@@ -125,17 +120,11 @@ struct HostCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ZStack {
-                if let image = ThumbnailStore.image(for: host.id) {
-                    Image(uiImage: image)
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                } else {
-                    LinearGradient(colors: [Color(red: 0.13, green: 0.20, blue: 0.34), Color(red: 0.05, green: 0.08, blue: 0.16)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing)
-                    Image(systemName: "desktopcomputer")
-                        .font(.system(size: 34, weight: .light))
-                        .foregroundStyle(.white.opacity(0.75))
-                }
+                LinearGradient(colors: [Color(red: 1.0, green: 0.56, blue: 0.20), Color(red: 0.78, green: 0.26, blue: 0.04)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                Image(systemName: "desktopcomputer")
+                    .font(.system(size: 34, weight: .light))
+                    .foregroundStyle(.white.opacity(0.9))
             }
             .aspectRatio(16.0 / 10.0, contentMode: .fit)
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))

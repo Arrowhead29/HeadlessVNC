@@ -48,6 +48,7 @@ struct SettingsView: View {
 
                 Section {
                     Toggle("Laptop mode when half-folded", isOn: $autoLaptopMode)
+                    NavigationLink("Fold diagnostics") { DuoDiagnosticsView() }
                 } header: {
                     Text("iPhone Duo")
                 } footer: {
@@ -92,6 +93,72 @@ struct SettingsView: View {
                     Button("Done") { dismiss() }
                 }
             }
+        }
+    }
+}
+
+/// Live readout of what iOS reports about the iPhone Duo hinge and fold crease, for troubleshooting
+/// automatic laptop mode. Fold and unfold the phone while this screen is open.
+struct DuoDiagnosticsView: View {
+    @State private var hinge = "No hinge update yet. Fold or unfold the phone."
+
+    var body: some View {
+        GeometryReader { geo in
+            List {
+                Section("Hinge") {
+                    Text(hinge).monospacedDigit()
+                }
+                Section("Fold crease") {
+                    Text(Self.foldDescription(geo)).monospacedDigit()
+                }
+                Section("This screen") {
+                    Text("\(Int(geo.size.width)) × \(Int(geo.size.height)) pt")
+                        .monospacedDigit()
+                }
+            }
+        }
+        .modifier(HingeTextObserver { hinge = $0 })
+        .navigationTitle("Fold Diagnostics")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private static func foldDescription(_ geo: GeometryProxy) -> String {
+        if #available(iOS 27.1, *) {
+            let regions = geo.reservedRegions(kind: .division, options: .includeInactive)
+            guard !regions.isEmpty else { return "No fold reported for this screen." }
+            return regions.map { r in
+                let f = r.frame
+                let direction = f.width > f.height ? "side to side" : "top to bottom"
+                return "x \(Int(f.minX)), y \(Int(f.minY)), \(Int(f.width)) × \(Int(f.height)) (\(direction)), \(r.isActive ? "active" : "inactive")"
+            }
+            .joined(separator: "\n")
+        }
+        return "Needs iOS 27.1 or later."
+    }
+}
+
+private struct HingeTextObserver: ViewModifier {
+    var onChange: (String) -> Void
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 27.1, *) {
+            content.onHingeChange { _, context in
+                guard let hinge = context.hinge else {
+                    onChange("No hinge on this device or display.")
+                    return
+                }
+                let status: String
+                switch hinge.status {
+                case .closed: status = "closed"
+                case .partiallyOpen: status = "partially open"
+                case .fullyOpen: status = "fully open"
+                default: status = "unknown"
+                }
+                onChange("\(status), \(Int(hinge.angle.degrees))°")
+            }
+        } else {
+            content
         }
     }
 }

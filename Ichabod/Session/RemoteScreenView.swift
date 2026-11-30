@@ -209,6 +209,9 @@ final class ScreenRenderer: NSObject, MTKViewDelegate {
     private var textureGeneration = -1
     private var cursorTexture: MTLTexture?
     private var cursor: RemoteCursor?
+    /// Drawn when the server hides its cursor or never sends one (e.g. a PC without a mouse).
+    private var fallbackCursorTexture: MTLTexture?
+    private let fallbackCursorSize = CGSize(width: 24, height: 36)
 
     init?(device: MTLDevice, pixelFormat: MTLPixelFormat) {
         guard let queue = device.makeCommandQueue(),
@@ -251,6 +254,38 @@ final class ScreenRenderer: NSObject, MTKViewDelegate {
         linearSampler = lin
         nearestSampler = near
         super.init()
+        fallbackCursorTexture = makeFallbackCursor()
+    }
+
+    /// A classic white arrow with a dark outline, drawn at 3x so it stays crisp.
+    private func makeFallbackCursor() -> MTLTexture? {
+        let w = Int(fallbackCursorSize.width * 3), h = Int(fallbackCursorSize.height * 3)
+        let info = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: info) else { return nil }
+        ctx.translateBy(x: 0, y: CGFloat(h))
+        ctx.scaleBy(x: 3, y: -3)
+        let arrow = CGMutablePath()
+        arrow.move(to: CGPoint(x: 2, y: 2))
+        arrow.addLine(to: CGPoint(x: 2, y: 27))
+        arrow.addLine(to: CGPoint(x: 8, y: 21))
+        arrow.addLine(to: CGPoint(x: 12.5, y: 31))
+        arrow.addLine(to: CGPoint(x: 16.5, y: 29.2))
+        arrow.addLine(to: CGPoint(x: 12, y: 19.5))
+        arrow.addLine(to: CGPoint(x: 20, y: 19.5))
+        arrow.closeSubpath()
+        ctx.setLineJoin(.round)
+        ctx.addPath(arrow)
+        ctx.setFillColor(CGColor(gray: 1, alpha: 1))
+        ctx.setStrokeColor(CGColor(gray: 0, alpha: 1))
+        ctx.setLineWidth(1.6)
+        ctx.drawPath(using: .fillStroke)
+        guard let data = ctx.data else { return nil }
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: w, height: h, mipmapped: false)
+        d.usage = .shaderRead
+        guard let t = device.makeTexture(descriptor: d) else { return nil }
+        t.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: data, bytesPerRow: w * 4)
+        return t
     }
 
     func resetTexture() {
@@ -259,8 +294,10 @@ final class ScreenRenderer: NSObject, MTKViewDelegate {
     }
 
     func setCursor(_ c: RemoteCursor?) {
-        cursor = c
-        guard let c, c.width > 0, c.height > 0 else {
+        // A shape with no visible pixels means "hidden"; we show our own arrow instead.
+        let visible = c.map { $0.pixels.contains { $0 >> 24 != 0 } } ?? false
+        cursor = visible ? c : nil
+        guard visible, let c, c.width > 0, c.height > 0 else {
             cursorTexture = nil
             return
         }
@@ -340,16 +377,23 @@ final class ScreenRenderer: NSObject, MTKViewDelegate {
             encoder.setFragmentSamplerState(devicePixelsPerRemotePixel >= 1.5 ? nearestSampler : linearSampler, index: 0)
             encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
 
+            let tip = screen.viewPoint(fromFramebuffer: screen.cursorPosition)
+            var cursorQuad: (texture: MTLTexture, rect: CGRect)?
             if let cursorTexture, let cursor {
                 // Keep the pointer legible when the desktop is scaled way down.
                 let cs = max(s, 0.75)
-                let tip = screen.viewPoint(fromFramebuffer: screen.cursorPosition)
-                let r = CGRect(x: tip.x - CGFloat(cursor.hotX) * cs, y: tip.y - CGFloat(cursor.hotY) * cs,
-                               width: CGFloat(cursor.width) * cs, height: CGFloat(cursor.height) * cs)
-                let cv = quad(r, in: size)
+                cursorQuad = (cursorTexture, CGRect(x: tip.x - CGFloat(cursor.hotX) * cs, y: tip.y - CGFloat(cursor.hotY) * cs,
+                                                    width: CGFloat(cursor.width) * cs, height: CGFloat(cursor.height) * cs))
+            } else if let fallbackCursorTexture {
+                let pt: CGFloat = 0.62 // points per arrow unit (about 22 pt tall)
+                let w = fallbackCursorSize.width * pt, h = fallbackCursorSize.height * pt
+                cursorQuad = (fallbackCursorTexture, CGRect(x: tip.x - 2 * pt, y: tip.y - 2 * pt, width: w, height: h))
+            }
+            if let cursorQuad {
+                let cv = quad(cursorQuad.rect, in: size)
                 encoder.setRenderPipelineState(cursorPipeline)
                 cv.withUnsafeBytes { encoder.setVertexBytes($0.baseAddress!, length: $0.count, index: 0) }
-                encoder.setFragmentTexture(cursorTexture, index: 0)
+                encoder.setFragmentTexture(cursorQuad.texture, index: 0)
                 encoder.setFragmentSamplerState(linearSampler, index: 0)
                 encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
             }

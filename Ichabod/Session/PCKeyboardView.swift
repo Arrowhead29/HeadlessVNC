@@ -142,14 +142,23 @@ final class PCKeyboardView: UIView {
         guard area.width > 0, area.height > 0 else { return }
         let totalWeight = rowWeights.reduce(0, +)
         let rowGaps = gap * CGFloat(rows.count - 1)
-        var y = area.minY
+
+        // Laptop-like proportions: a standard key is about 0.8 as tall as it is wide.
+        // Never stretch taller than that; if there's spare height, center the keyboard.
+        let referenceRow = rows[1]
+        let referenceUnits = referenceRow.reduce(0) { $0 + $1.width }
+        let unitWidth = (area.width - gap * CGFloat(referenceRow.count - 1)) / referenceUnits
+        let idealHeight = unitWidth * 0.8 * totalWeight + rowGaps
+        let height = min(area.height, idealHeight)
+        var y = area.minY + ((area.height - height) / 2).rounded(.down)
+
         for (r, row) in rows.enumerated() {
-            let h = ((area.height - rowGaps) * rowWeights[r] / totalWeight).rounded(.down)
+            let h = ((height - rowGaps) * rowWeights[r] / totalWeight).rounded(.down)
             let units = row.reduce(0) { $0 + $1.width }
-            let unitWidth = (area.width - gap * CGFloat(row.count - 1)) / units
+            let rowUnitWidth = (area.width - gap * CGFloat(row.count - 1)) / units
             var x = area.minX
             for (c, key) in row.enumerated() {
-                let w = unitWidth * key.width
+                let w = rowUnitWidth * key.width
                 caps[r][c].frame = CGRect(x: x.rounded(), y: y, width: (x + w).rounded() - x.rounded(), height: h)
                 x += w + gap
             }

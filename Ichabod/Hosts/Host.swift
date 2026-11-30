@@ -23,10 +23,14 @@ struct Host: Identifiable, Codable, Hashable {
     var inputMode: InputMode
     var commandSendsControl: Bool
     var lastConnected: Date?
+    /// Optional internet address (router port-forward) used when the home address can't be reached.
+    var awayAddress: String
+    var awayPort: Int?
 
     init(id: UUID = UUID(), name: String = "", address: String = "", port: Int = 5900,
          rememberPassword: Bool = true, quality: StreamQuality = .balanced,
-         inputMode: InputMode = .trackpad, commandSendsControl: Bool = true, lastConnected: Date? = nil) {
+         inputMode: InputMode = .trackpad, commandSendsControl: Bool = true, lastConnected: Date? = nil,
+         awayAddress: String = "", awayPort: Int? = nil) {
         self.id = id
         self.name = name
         self.address = address
@@ -36,10 +40,13 @@ struct Host: Identifiable, Codable, Hashable {
         self.inputMode = inputMode
         self.commandSendsControl = commandSendsControl
         self.lastConnected = lastConnected
+        self.awayAddress = awayAddress
+        self.awayPort = awayPort
     }
 
     enum CodingKeys: String, CodingKey {
         case id, name, address, port, rememberPassword, quality, inputMode, commandSendsControl, lastConnected
+        case awayAddress, awayPort
     }
 
     init(from decoder: Decoder) throws {
@@ -53,7 +60,12 @@ struct Host: Identifiable, Codable, Hashable {
         inputMode = (try? c.decodeIfPresent(InputMode.self, forKey: .inputMode)) ?? .trackpad
         commandSendsControl = try c.decodeIfPresent(Bool.self, forKey: .commandSendsControl) ?? true
         lastConnected = try c.decodeIfPresent(Date.self, forKey: .lastConnected)
+        awayAddress = try c.decodeIfPresent(String.self, forKey: .awayAddress) ?? ""
+        awayPort = try c.decodeIfPresent(Int.self, forKey: .awayPort)
     }
+
+    var hasAwayAddress: Bool { !awayAddress.trimmingCharacters(in: .whitespaces).isEmpty }
+    var awayEndpointDescription: String { "\(awayAddress):\(awayPort ?? port)" }
 
     var displayName: String { name.isEmpty ? address : name }
     var endpointDescription: String { port == 5900 ? address : "\(address):\(port)" }
@@ -94,6 +106,7 @@ final class HostStore {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         fileURL = dir.appendingPathComponent("hosts.json")
         load()
+        ThumbnailStore.removeAll()
     }
 
     private func load() {
@@ -220,5 +233,10 @@ enum ThumbnailStore {
 
     static func delete(for id: UUID) {
         try? FileManager.default.removeItem(at: url(for: id))
+    }
+
+    /// Thumbnails are no longer shown; clear any saved by older builds.
+    static func removeAll() {
+        try? FileManager.default.removeItem(at: directory)
     }
 }

@@ -12,9 +12,11 @@ struct SessionView: View {
         GeometryReader { outer in
             let insets = outer.safeAreaInsets
             GeometryReader { geo in
-                let crease = Self.horizontalCrease(in: geo)
-                let laptopPose = crease != nil && hingePartiallyOpen != false
-                let split = Self.split(height: geo.size.height, crease: crease)
+                let fold = Self.fold(in: geo)
+                let creaseIsHorizontal = fold.map { $0.frame.width > $0.frame.height } ?? (geo.size.height > geo.size.width)
+                let laptopPose = (hingePartiallyOpen == true && creaseIsHorizontal)
+                    || (hingePartiallyOpen == nil && fold?.isActive == true && creaseIsHorizontal)
+                let split = Self.split(height: geo.size.height, crease: creaseIsHorizontal ? fold?.frame : nil)
                 VStack(spacing: 0) {
                     screenArea(topInset: insets.top)
                         .frame(height: model.laptopMode ? split.top : geo.size.height)
@@ -67,12 +69,12 @@ struct SessionView: View {
         }
     }
 
-    /// iPhone Duo: the fold crease when it runs side to side (the "laptop" pose), in this view's space.
-    private static func horizontalCrease(in geo: GeometryProxy) -> CGRect? {
+    /// iPhone Duo: the fold crease (active or not) in this view's coordinate space.
+    private static func fold(in geo: GeometryProxy) -> (frame: CGRect, isActive: Bool)? {
         if #available(iOS 27.1, *) {
-            return geo.reservedRegions(kind: .division)
-                .first { $0.isActive && $0.frame.width > $0.frame.height * 2 }?
-                .frame
+            guard let region = geo.reservedRegions(kind: .division, options: .includeInactive).first,
+                  region.frame.width > 0 || region.frame.height > 0 else { return nil }
+            return (region.frame, region.isActive)
         }
         return nil
     }
@@ -271,6 +273,7 @@ struct SessionToolbar: View {
                     }
                     .accessibilityLabel("Input mode")
                     Menu {
+                        Button("Toggle HDR  (Win+Alt+B)") { model.sendCombo([KeySym.superL, KeySym.altL, UInt32(UInt8(ascii: "b"))]) }
                         Button("Ctrl + Alt + Del") { model.sendCombo([KeySym.controlL, KeySym.altL, KeySym.delete]) }
                         Button("Task Manager  (Ctrl+Shift+Esc)") { model.sendCombo([KeySym.controlL, KeySym.shiftL, KeySym.escape]) }
                         Button("Start Menu  (Win)") { model.tapKey(KeySym.superL) }
