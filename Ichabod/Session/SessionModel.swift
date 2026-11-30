@@ -47,6 +47,7 @@ final class SessionModel: Identifiable {
     @ObservationIgnored private var buttons: UInt8 = 0
     @ObservationIgnored private var lastServerClipboard: String?
     @ObservationIgnored private var scrollRemainder = CGPoint.zero
+    @ObservationIgnored private var laptopModeIsAutomatic = false
     @ObservationIgnored private var redrawPending = false
     private let redrawLock = NSLock()
 
@@ -116,9 +117,24 @@ final class SessionModel: Identifiable {
 
     func setLaptopMode(_ on: Bool) {
         laptopMode = on
+        laptopModeIsAutomatic = false
         if on { keyboardVisible = false }
         UserDefaults.standard.set(on, forKey: AppSettings.laptopModeKey)
         Haptics.tap()
+    }
+
+    /// iPhone Duo: called when the device enters or leaves the half-folded "laptop" pose.
+    /// Only undoes laptop mode it turned on itself, never one the user chose.
+    func applyLaptopPose(_ inPose: Bool) {
+        guard AppSettings.autoLaptopMode else { return }
+        if inPose, !laptopMode {
+            laptopMode = true
+            laptopModeIsAutomatic = true
+            keyboardVisible = false
+        } else if !inPose, laptopMode, laptopModeIsAutomatic {
+            laptopMode = false
+            laptopModeIsAutomatic = false
+        }
     }
 
     private func takeSnapshot() {

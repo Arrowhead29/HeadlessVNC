@@ -21,6 +21,7 @@ enum AppSettings {
     static let trackpadSpeedKey = "trackpadSpeed"
     static let scrollSpeedKey = "scrollSpeed"
     static let laptopModeKey = "laptopMode"
+    static let autoLaptopModeKey = "autoLaptopMode"
 
     private static func bool(_ key: String, default value: Bool) -> Bool {
         UserDefaults.standard.object(forKey: key) as? Bool ?? value
@@ -35,4 +36,5 @@ enum AppSettings {
     static var naturalScrolling: Bool { bool(naturalScrollingKey, default: true) }
     static var trackpadSpeed: Double { double(trackpadSpeedKey, default: 1.0) }
     static var scrollSpeed: Double { double(scrollSpeedKey, default: 1.0) }
+    static var autoLaptopMode: Bool { bool(autoLaptopModeKey, default: true) }
 }

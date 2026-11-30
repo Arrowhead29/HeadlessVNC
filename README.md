@@ -7,6 +7,10 @@ Windows PCs running TightVNC or UltraVNC. It needs iOS 17+ and uses no third-par
 
 `.github/workflows/ios.yml` builds on GitHub's cloud Macs.
 
+Both jobs run on GitHub's `xcode-27` Macs (Xcode 27, iOS 27 SDK), which iPhone Duo's
+full-screen layout and hinge APIs require. During the preview those Macs only reliably
+pick up jobs from public repositories.
+
 - **Compile (unsigned)** runs on every push to `main`. It compiles the app and saves an
   unsigned `.ipa` as a build artifact. It needs no secrets.
 - **Sign & upload to TestFlight** runs when you start the workflow manually

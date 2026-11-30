@@ -7,6 +7,7 @@ struct SettingsView: View {
     @AppStorage(AppSettings.naturalScrollingKey) private var naturalScrolling = true
     @AppStorage(AppSettings.trackpadSpeedKey) private var trackpadSpeed = 1.0
     @AppStorage(AppSettings.scrollSpeedKey) private var scrollSpeed = 1.0
+    @AppStorage(AppSettings.autoLaptopModeKey) private var autoLaptopMode = true
 
     private var version: String {
         let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
@@ -43,6 +44,14 @@ struct SettingsView: View {
                     Text("Pointer")
                 } footer: {
                     Text("Trackpad mode: drag to move the pointer, tap to click, two-finger tap to right-click, press and hold then drag to select, two fingers to scroll, pinch to zoom.")
+                }
+
+                Section {
+                    Toggle("Laptop mode when half-folded", isOn: $autoLaptopMode)
+                } header: {
+                    Text("iPhone Duo")
+                } footer: {
+                    Text("Fold iPhone Duo like a laptop and your PC moves to the top half, with a PC keyboard or trackpad on the bottom half. Lay it flat to go back to full screen.")
                 }
 
                 Section("Clipboard") {

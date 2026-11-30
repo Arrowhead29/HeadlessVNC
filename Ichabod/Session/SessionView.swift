@@ -5,23 +5,32 @@ struct SessionView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State var model: SessionModel
     @State private var passwordInput = ""
+    /// iPhone Duo hinge: true = partially open, false = closed/flat, nil = no hinge (or unknown).
+    @State private var hingePartiallyOpen: Bool?
 
     var body: some View {
         GeometryReader { outer in
             let insets = outer.safeAreaInsets
             GeometryReader { geo in
+                let crease = Self.horizontalCrease(in: geo)
+                let laptopPose = crease != nil && hingePartiallyOpen != false
+                let split = Self.split(height: geo.size.height, crease: crease)
                 VStack(spacing: 0) {
                     screenArea(topInset: insets.top)
-                        .frame(height: model.laptopMode ? (geo.size.height * 0.5).rounded() : geo.size.height)
+                        .frame(height: model.laptopMode ? split.top : geo.size.height)
                         .clipped()
                     if model.laptopMode {
+                        Color.black.frame(height: split.gap)
                         DeckView(model: model, bottomInset: insets.bottom)
-                            .frame(height: geo.size.height - (geo.size.height * 0.5).rounded())
+                            .frame(height: split.bottom)
                             .transition(.move(edge: .bottom))
                     }
                 }
+                .onAppear { model.applyLaptopPose(laptopPose) }
+                .onChange(of: laptopPose) { _, inPose in model.applyLaptopPose(inPose) }
             }
             .ignoresSafeArea()
+            .modifier(HingeObserver { hingePartiallyOpen = $0 })
         }
         .background(Color.black.ignoresSafeArea())
         .animation(.snappy, value: model.phase)
@@ -56,6 +65,27 @@ struct SessionView: View {
         } message: {
             Text(passwordMessage)
         }
+    }
+
+    /// iPhone Duo: the fold crease when it runs side to side (the "laptop" pose), in this view's space.
+    private static func horizontalCrease(in geo: GeometryProxy) -> CGRect? {
+        if #available(iOS 27.1, *) {
+            return geo.reservedRegions(kind: .division)
+                .first { $0.isActive && $0.frame.width > $0.frame.height * 2 }?
+                .frame
+        }
+        return nil
+    }
+
+    /// Laptop-mode split: exactly at the crease on iPhone Duo, otherwise 50/50.
+    private static func split(height: CGFloat, crease: CGRect?) -> (top: CGFloat, gap: CGFloat, bottom: CGFloat) {
+        if let crease, crease.minY > 80, crease.maxY < height - 80 {
+            let top = crease.minY.rounded(.down)
+            let gap = (crease.maxY - top).rounded(.up)
+            return (top, gap, max(0, height - top - gap))
+        }
+        let top = (height * 0.5).rounded()
+        return (top, 0, height - top)
     }
 
     /// Remote desktop plus its floating toolbar and status overlays.
@@ -140,6 +170,28 @@ struct SessionView: View {
 
         case .connected, .needsPassword:
             EmptyView()
+        }
+    }
+}
+
+// MARK: - iPhone Duo hinge
+
+/// Reports whether an iPhone Duo is partially open (nil on devices without a hinge).
+private struct HingeObserver: ViewModifier {
+    var onChange: (Bool?) -> Void
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 27.1, *) {
+            content.onHingeChange { _, context in
+                guard let hinge = context.hinge else {
+                    onChange(nil)
+                    return
+                }
+                onChange(hinge.status == .partiallyOpen)
+            }
+        } else {
+            content
         }
     }
 }
