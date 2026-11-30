@@ -234,10 +234,8 @@ struct SessionToolbar: View {
             } else {
                 barButton("xmark", label: "Disconnect", action: onDisconnect)
                 divider
-                barButton(keyboardSymbol, label: "Keyboard") {
-                    if model.laptopMode {
-                        model.deckPage = .keyboard
-                    } else {
+                if !model.laptopMode {
+                    barButton(keyboardSymbol, label: "Keyboard") {
                         model.keyboardVisible.toggle()
                     }
                 }

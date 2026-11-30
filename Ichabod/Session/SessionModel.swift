@@ -3,11 +3,6 @@ import Observation
 import UIKit
 
 /// What the bottom half shows in laptop mode.
-enum DeckPage: String, Hashable {
-    case keyboard
-    case trackpad
-}
-
 /// Owns one remote session: the RFB client, connection state, and all input sent to the computer.
 @Observable
 final class SessionModel: Identifiable {
@@ -28,7 +23,6 @@ final class SessionModel: Identifiable {
     var toolbarCollapsed = false
     /// Desktop on the top half, PC keyboard or trackpad on the bottom half.
     var laptopMode = UserDefaults.standard.bool(forKey: AppSettings.laptopModeKey)
-    var deckPage: DeckPage = .keyboard
     /// Monitors reported by the server (empty if it doesn't say).
     var screens: [RemoteScreen] = []
     /// Index into `screens` being shown, or nil for the whole desktop.

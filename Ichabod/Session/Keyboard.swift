@@ -80,7 +80,21 @@ final class HardwareKeyboard {
         if (0x3A...0x45).contains(raw) {
             return KeySym.function(raw - 0x3A + 1)
         }
-        guard let scalar = key.charactersIgnoringModifiers.unicodeScalars.first else { return nil }
+        // VNC servers type exactly the keysym's character and fix up Shift/Caps Lock themselves,
+        // so send "A" (not "a") when Shift or Caps Lock is on.
+        let flags = key.modifierFlags
+        if flags.isDisjoint(with: [.control, .alternate, .command]),
+           key.characters.unicodeScalars.count == 1,
+           let typed = key.characters.unicodeScalars.first,
+           (0x20...0x7E).contains(typed.value) {
+            return KeySym.forScalar(typed)
+        }
+        guard var scalar = key.charactersIgnoringModifiers.unicodeScalars.first else { return nil }
+        let wantsUpper = flags.contains(.shift) != flags.contains(.alphaShift)
+        if wantsUpper, ("a"..."z").contains(Character(scalar)),
+           let upper = String(Character(scalar)).uppercased().unicodeScalars.first {
+            scalar = upper
+        }
         return KeySym.forScalar(scalar)
     }
 }

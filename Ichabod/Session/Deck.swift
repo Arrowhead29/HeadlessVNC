@@ -7,42 +7,39 @@ struct DeckView: View {
     @Bindable var model: SessionModel
     var bottomInset: CGFloat
 
-    var body: some View {
-        VStack(spacing: 6) {
-            ZStack {
-                Picker("Deck", selection: $model.deckPage) {
-                    Label("Keyboard", systemImage: "keyboard").tag(DeckPage.keyboard)
-                    Label("Trackpad", systemImage: "rectangle.and.hand.point.up.left").tag(DeckPage.trackpad)
-                }
-                .pickerStyle(.segmented)
-                .frame(maxWidth: 300)
-                HStack {
-                    Spacer()
-                    Button {
-                        model.setLaptopMode(false)
-                    } label: {
-                        Image(systemName: "chevron.down.circle.fill")
-                            .font(.title2)
-                            .symbolRenderingMode(.hierarchical)
-                    }
-                    .accessibilityLabel("Close laptop mode")
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.top, 8)
+    private let side: CGFloat = 4
+    private let top: CGFloat = 6
+    private let spacing: CGFloat = 8
+    private let minimumTrackpad: CGFloat = 150
 
-            Group {
-                switch model.deckPage {
-                case .keyboard:
-                    PCKeyboardRepresentable(model: model)
-                case .trackpad:
-                    TrackpadRepresentable(model: model)
-                }
+    var body: some View {
+        GeometryReader { geo in
+            let bottom = max(bottomInset, 6)
+            let available = geo.size.height - top - bottom - spacing
+            let ideal = PCKeyboardView.idealHeight(forWidth: geo.size.width - side * 2)
+            // The keyboard gets its natural height; the trackpad takes what's left below it.
+            let keyboardHeight = max(0, min(ideal, max(available - minimumTrackpad, available * 0.6)))
+            VStack(spacing: spacing) {
+                PCKeyboardRepresentable(model: model)
+                    .frame(height: keyboardHeight)
+                TrackpadRepresentable(model: model)
+                    .overlay(alignment: .topTrailing) {
+                        Button {
+                            model.setLaptopMode(false)
+                        } label: {
+                            Image(systemName: "chevron.down.circle.fill")
+                                .font(.title3)
+                                .symbolRenderingMode(.hierarchical)
+                                .foregroundStyle(.white.opacity(0.7))
+                                .padding(8)
+                        }
+                        .accessibilityLabel("Close laptop mode")
+                    }
             }
-            .padding(.horizontal, 6)
-            .padding(.bottom, max(bottomInset, 6))
+            .padding(.horizontal, side)
+            .padding(.top, top)
+            .padding(.bottom, bottom)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(white: 0.09))
         .overlay(alignment: .top) {
             Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
