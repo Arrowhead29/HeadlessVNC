@@ -2,6 +2,12 @@ import Foundation
 import Observation
 import UIKit
 
+/// What the bottom half shows in laptop mode.
+enum DeckPage: String, Hashable {
+    case keyboard
+    case trackpad
+}
+
 /// Owns one remote session: the RFB client, connection state, and all input sent to the computer.
 @Observable
 final class SessionModel: Identifiable {
@@ -20,6 +26,9 @@ final class SessionModel: Identifiable {
     var inputMode: InputMode
     var keyboardVisible = false
     var toolbarCollapsed = false
+    /// Desktop on the top half, PC keyboard or trackpad on the bottom half.
+    var laptopMode = UserDefaults.standard.bool(forKey: AppSettings.laptopModeKey)
+    var deckPage: DeckPage = .keyboard
 
     @ObservationIgnored private(set) var client: RFBClient?
     @ObservationIgnored weak var canvas: SessionCanvasView?
@@ -33,6 +42,7 @@ final class SessionModel: Identifiable {
     @ObservationIgnored private(set) var pointer = CGPoint.zero
     @ObservationIgnored private var buttons: UInt8 = 0
     @ObservationIgnored private var lastServerClipboard: String?
+    @ObservationIgnored private var scrollRemainder = CGPoint.zero
     @ObservationIgnored private var redrawPending = false
     private let redrawLock = NSLock()
 
@@ -99,6 +109,13 @@ final class SessionModel: Identifiable {
         screen?.resetZoom()
     }
 
+    func setLaptopMode(_ on: Bool) {
+        laptopMode = on
+        if on { keyboardVisible = false }
+        UserDefaults.standard.set(on, forKey: AppSettings.laptopModeKey)
+        Haptics.tap()
+    }
+
     private func takeSnapshot() {
         guard hasConnectedOnce, phase == .connected, let fb = client?.framebuffer,
               let image = fb.snapshot(maxWidth: 640) else { return }
@@ -123,6 +140,33 @@ final class SessionModel: Identifiable {
     func click(_ button: UInt8) {
         setButton(button, down: true)
         setButton(button, down: false)
+    }
+
+    /// Trackpad-style relative movement: a finger moving across the glass moves the pointer the
+    /// same visual distance on the desktop, with acceleration for fast swipes.
+    func movePointerRelative(by delta: CGPoint, velocity: CGPoint) {
+        guard let screen else { return }
+        let speed = hypot(velocity.x, velocity.y)
+        let acceleration = 1 + min(speed / 1400, 1.5)
+        let factor = CGFloat(AppSettings.trackpadSpeed) * acceleration / max(screen.scale, 0.01)
+        movePointer(to: CGPoint(x: pointer.x + delta.x * factor, y: pointer.y + delta.y * factor))
+        screen.ensureVisible(framebufferPoint: pointer)
+    }
+
+    /// Two-finger scroll: turns finger travel (points) into wheel notches.
+    func scrollGesture(translation t: CGPoint, began: Bool) {
+        if began { scrollRemainder = .zero }
+        let step = 14 / CGFloat(max(0.25, AppSettings.scrollSpeed))
+        scrollRemainder.x += t.x
+        scrollRemainder.y += t.y
+        let ticksY = Int(scrollRemainder.y / step)
+        let ticksX = Int(scrollRemainder.x / step)
+        scrollRemainder.y -= CGFloat(ticksY) * step
+        scrollRemainder.x -= CGFloat(ticksX) * step
+        guard ticksX != 0 || ticksY != 0 else { return }
+        // Natural: content follows the fingers (fingers down → scroll up).
+        let natural = AppSettings.naturalScrolling
+        scroll(dx: natural ? -ticksX : ticksX, dy: natural ? -ticksY : ticksY)
     }
 
     /// Positive dy scrolls down, positive dx scrolls right (one wheel notch per unit).

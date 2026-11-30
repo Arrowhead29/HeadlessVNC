@@ -18,7 +18,6 @@ final class InputController: NSObject, UIGestureRecognizerDelegate {
     private let pinch = UIPinchGestureRecognizer()
     private let hold = UILongPressGestureRecognizer()
 
-    private var scrollRemainder = CGPoint.zero
     private var lastHoldLocation: CGPoint?
     private var lastPinchLocation: CGPoint?
     private var pinching = false
@@ -66,15 +65,7 @@ final class InputController: NSObject, UIGestureRecognizerDelegate {
     }
 
     private func moveRelative(by delta: CGPoint, velocity: CGPoint) {
-        guard let view, let session else { return }
-        let speed = hypot(velocity.x, velocity.y)
-        let acceleration = 1 + min(speed / 1400, 1.5)
-        let factor = CGFloat(AppSettings.trackpadSpeed) * acceleration / max(view.scale, 0.01)
-        var p = session.pointer
-        p.x += delta.x * factor
-        p.y += delta.y * factor
-        session.movePointer(to: p)
-        view.ensureVisible(framebufferPoint: session.pointer)
+        session?.movePointerRelative(by: delta, velocity: velocity)
     }
 
     // MARK: Gestures
@@ -135,28 +126,14 @@ final class InputController: NSObject, UIGestureRecognizerDelegate {
 
     @objc private func handleScroll(_ g: UIPanGestureRecognizer) {
         guard let view, let session else { return }
-        if g.state == .began {
-            scrollRemainder = .zero
-            if mode == .touch, let p = pointUnder(g) {
-                session.movePointer(to: p) // Windows scrolls the window under the pointer
-            }
+        let began = g.state == .began
+        if began, mode == .touch, let p = pointUnder(g) {
+            session.movePointer(to: p) // Windows scrolls the window under the pointer
         }
         let t = g.translation(in: view)
         g.setTranslation(.zero, in: view)
         guard !pinching else { return }
-
-        let step = 14 / CGFloat(max(0.25, AppSettings.scrollSpeed))
-        scrollRemainder.x += t.x
-        scrollRemainder.y += t.y
-        let ticksY = Int(scrollRemainder.y / step)
-        let ticksX = Int(scrollRemainder.x / step)
-        scrollRemainder.y -= CGFloat(ticksY) * step
-        scrollRemainder.x -= CGFloat(ticksX) * step
-        guard ticksX != 0 || ticksY != 0 else { return }
-
-        // Natural: content follows the fingers (fingers down → scroll up).
-        let natural = AppSettings.naturalScrolling
-        session.scroll(dx: natural ? -ticksX : ticksX, dy: natural ? -ticksY : ticksY)
+        session.scrollGesture(translation: t, began: began)
     }
 
     @objc private func handlePinch(_ g: UIPinchGestureRecognizer) {

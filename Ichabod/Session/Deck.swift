@@ -1,0 +1,250 @@
+import SwiftUI
+import UIKit
+
+// MARK: - Deck (bottom half in laptop mode)
+
+struct DeckView: View {
+    @Bindable var model: SessionModel
+    var bottomInset: CGFloat
+
+    var body: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 12) {
+                Picker("Deck", selection: $model.deckPage) {
+                    Label("Keyboard", systemImage: "keyboard").tag(DeckPage.keyboard)
+                    Label("Trackpad", systemImage: "rectangle.and.hand.point.up.left").tag(DeckPage.trackpad)
+                }
+                .pickerStyle(.segmented)
+                .frame(maxWidth: 300)
+                Spacer(minLength: 0)
+                Button {
+                    model.setLaptopMode(false)
+                } label: {
+                    Image(systemName: "chevron.down.circle.fill")
+                        .font(.title2)
+                        .symbolRenderingMode(.hierarchical)
+                }
+                .accessibilityLabel("Close laptop mode")
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
+
+            Group {
+                switch model.deckPage {
+                case .keyboard:
+                    PCKeyboardRepresentable(model: model)
+                case .trackpad:
+                    TrackpadRepresentable(model: model)
+                }
+            }
+            .padding(.horizontal, 6)
+            .padding(.bottom, max(bottomInset, 6))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(white: 0.09))
+        .overlay(alignment: .top) {
+            Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
+        }
+        .environment(\.colorScheme, .dark)
+    }
+}
+
+struct PCKeyboardRepresentable: UIViewRepresentable {
+    let model: SessionModel
+
+    func makeUIView(context: Context) -> PCKeyboardView {
+        let view = PCKeyboardView(frame: .zero)
+        view.send = { [weak model] keysym, down in model?.key(keysym, down: down) }
+        return view
+    }
+
+    func updateUIView(_ uiView: PCKeyboardView, context: Context) {}
+
+    static func dismantleUIView(_ uiView: PCKeyboardView, coordinator: ()) {
+        uiView.releaseAll()
+    }
+}
+
+struct TrackpadRepresentable: UIViewRepresentable {
+    let model: SessionModel
+
+    func makeUIView(context: Context) -> TrackpadView {
+        TrackpadView(session: model)
+    }
+
+    func updateUIView(_ uiView: TrackpadView, context: Context) {}
+
+    static func dismantleUIView(_ uiView: TrackpadView, coordinator: ()) {
+        uiView.releaseButtons()
+    }
+}
+
+// MARK: - Trackpad
+
+/// A laptop-style trackpad: drag to move, tap to click, two-finger tap to right-click,
+/// two fingers to scroll, press-and-hold then drag to select. Hold a button with one finger
+/// while dragging on the pad with another, like a real laptop.
+final class TrackpadView: UIView, UIGestureRecognizerDelegate {
+    private weak var session: SessionModel?
+    private let pad = UIView()
+    private let leftButton = UIView()
+    private let rightButton = UIView()
+    private var lastHoldLocation: CGPoint?
+    private var buttonTouches: [ObjectIdentifier: UInt8] = [:]
+
+    private let tap = UITapGestureRecognizer()
+    private let twoFingerTap = UITapGestureRecognizer()
+    private let pan = UIPanGestureRecognizer()
+    private let scrollPan = UIPanGestureRecognizer()
+    private let hold = UILongPressGestureRecognizer()
+
+    init(session: SessionModel) {
+        self.session = session
+        super.init(frame: .zero)
+        isMultipleTouchEnabled = true
+
+        for v in [pad, leftButton, rightButton] {
+            v.layer.cornerRadius = 12
+            v.layer.cornerCurve = .continuous
+            v.layer.borderWidth = 1
+            v.layer.borderColor = UIColor(white: 1, alpha: 0.08).cgColor
+            addSubview(v)
+        }
+        pad.backgroundColor = UIColor(white: 0.17, alpha: 1)
+        pad.isMultipleTouchEnabled = true
+        leftButton.backgroundColor = UIColor(white: 0.22, alpha: 1)
+        rightButton.backgroundColor = UIColor(white: 0.22, alpha: 1)
+        leftButton.isUserInteractionEnabled = false
+        rightButton.isUserInteractionEnabled = false
+
+        tap.addTarget(self, action: #selector(handleTap(_:)))
+        twoFingerTap.numberOfTouchesRequired = 2
+        twoFingerTap.addTarget(self, action: #selector(handleTwoFingerTap(_:)))
+        pan.maximumNumberOfTouches = 1
+        pan.addTarget(self, action: #selector(handlePan(_:)))
+        scrollPan.minimumNumberOfTouches = 2
+        scrollPan.maximumNumberOfTouches = 2
+        scrollPan.addTarget(self, action: #selector(handleScroll(_:)))
+        hold.minimumPressDuration = 0.3
+        hold.allowableMovement = 12
+        hold.addTarget(self, action: #selector(handleHold(_:)))
+        for g in [tap, twoFingerTap, pan, scrollPan, hold] as [UIGestureRecognizer] {
+            g.delegate = self
+            pad.addGestureRecognizer(g)
+        }
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let buttonHeight = min(52, max(36, bounds.height * 0.2))
+        let spacing: CGFloat = 6
+        pad.frame = CGRect(x: 0, y: 0, width: bounds.width, height: bounds.height - buttonHeight - spacing)
+        let half = (bounds.width - spacing) / 2
+        leftButton.frame = CGRect(x: 0, y: pad.frame.maxY + spacing, width: half, height: buttonHeight)
+        rightButton.frame = CGRect(x: half + spacing, y: pad.frame.maxY + spacing, width: half, height: buttonHeight)
+    }
+
+    // MARK: Buttons (raw touches so they can be held while the other hand drags)
+
+    private func button(at point: CGPoint) -> UInt8? {
+        if leftButton.frame.contains(point) { return RFBClient.Button.left }
+        if rightButton.frame.contains(point) { return RFBClient.Button.right }
+        return nil
+    }
+
+    private func setHighlight(_ button: UInt8, _ on: Bool) {
+        let view = button == RFBClient.Button.left ? leftButton : rightButton
+        view.backgroundColor = UIColor(white: on ? 0.42 : 0.22, alpha: 1)
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        for touch in touches {
+            guard let b = button(at: touch.location(in: self)) else { continue }
+            buttonTouches[ObjectIdentifier(touch)] = b
+            session?.setButton(b, down: true)
+            setHighlight(b, true)
+            Haptics.tap()
+        }
+        super.touchesBegan(touches, with: event)
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        for touch in touches {
+            guard let b = buttonTouches.removeValue(forKey: ObjectIdentifier(touch)) else { continue }
+            session?.setButton(b, down: false)
+            setHighlight(b, false)
+        }
+        super.touchesEnded(touches, with: event)
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        touchesEnded(touches, with: event)
+    }
+
+    func releaseButtons() {
+        for b in Set(buttonTouches.values) {
+            session?.setButton(b, down: false)
+            setHighlight(b, false)
+        }
+        buttonTouches.removeAll()
+        if lastHoldLocation != nil {
+            session?.setButton(RFBClient.Button.left, down: false)
+            lastHoldLocation = nil
+        }
+    }
+
+    // MARK: Pad gestures
+
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        false
+    }
+
+    @objc private func handleTap(_ g: UITapGestureRecognizer) {
+        guard g.state == .ended else { return }
+        session?.click(RFBClient.Button.left)
+        Haptics.tap()
+    }
+
+    @objc private func handleTwoFingerTap(_ g: UITapGestureRecognizer) {
+        guard g.state == .ended else { return }
+        session?.click(RFBClient.Button.right)
+        Haptics.tap()
+    }
+
+    @objc private func handlePan(_ g: UIPanGestureRecognizer) {
+        let t = g.translation(in: pad)
+        g.setTranslation(.zero, in: pad)
+        guard g.state == .changed || g.state == .ended else { return }
+        session?.movePointerRelative(by: t, velocity: g.velocity(in: pad))
+    }
+
+    @objc private func handleScroll(_ g: UIPanGestureRecognizer) {
+        let t = g.translation(in: pad)
+        g.setTranslation(.zero, in: pad)
+        session?.scrollGesture(translation: t, began: g.state == .began)
+    }
+
+    @objc private func handleHold(_ g: UILongPressGestureRecognizer) {
+        let location = g.location(in: pad)
+        switch g.state {
+        case .began:
+            lastHoldLocation = location
+            session?.setButton(RFBClient.Button.left, down: true)
+            Haptics.press()
+        case .changed:
+            if let last = lastHoldLocation {
+                session?.movePointerRelative(by: CGPoint(x: location.x - last.x, y: location.y - last.y), velocity: .zero)
+            }
+            lastHoldLocation = location
+        default:
+            if lastHoldLocation != nil {
+                session?.setButton(RFBClient.Button.left, down: false)
+            }
+            lastHoldLocation = nil
+        }
+    }
+}

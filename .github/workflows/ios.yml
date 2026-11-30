@@ -19,7 +19,7 @@ concurrency:
 jobs:
   build:
     name: Compile (unsigned)
-    runs-on: xcode-27
+    runs-on: macos-15
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
@@ -65,7 +65,7 @@ jobs:
     name: Sign & upload to TestFlight
     needs: build
     if: github.event_name == 'workflow_dispatch' && inputs.testflight
-    runs-on: xcode-27
+    runs-on: macos-15
     timeout-minutes: 45
     env:
       BUNDLE_ID: app.ichabod.ios

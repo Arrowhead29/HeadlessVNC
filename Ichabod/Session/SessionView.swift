@@ -7,21 +7,25 @@ struct SessionView: View {
     @State private var passwordInput = ""
 
     var body: some View {
-        ZStack(alignment: .top) {
-            Color.black.ignoresSafeArea()
-
-            RemoteScreenRepresentable(model: model)
-                .ignoresSafeArea()
-
-            if model.phase == .connected {
-                SessionToolbar(model: model, onDisconnect: close)
-                    .padding(.top, 4)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+        GeometryReader { outer in
+            let insets = outer.safeAreaInsets
+            GeometryReader { geo in
+                VStack(spacing: 0) {
+                    screenArea(topInset: insets.top)
+                        .frame(height: model.laptopMode ? (geo.size.height * 0.5).rounded() : geo.size.height)
+                        .clipped()
+                    if model.laptopMode {
+                        DeckView(model: model, bottomInset: insets.bottom)
+                            .frame(height: geo.size.height - (geo.size.height * 0.5).rounded())
+                            .transition(.move(edge: .bottom))
+                    }
+                }
             }
-
-            statusOverlay
+            .ignoresSafeArea()
         }
+        .background(Color.black.ignoresSafeArea())
         .animation(.snappy, value: model.phase)
+        .animation(.snappy, value: model.laptopMode)
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
         .defersSystemGestures(on: .all)
@@ -51,6 +55,20 @@ struct SessionView: View {
             Button("Cancel", role: .cancel) { close() }
         } message: {
             Text(passwordMessage)
+        }
+    }
+
+    /// Remote desktop plus its floating toolbar and status overlays.
+    private func screenArea(topInset: CGFloat) -> some View {
+        ZStack(alignment: .top) {
+            Color.black
+            RemoteScreenRepresentable(model: model)
+            if model.phase == .connected {
+                SessionToolbar(model: model, onDisconnect: close)
+                    .padding(.top, topInset + 4)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+            statusOverlay
         }
     }
 
@@ -162,43 +180,56 @@ struct SessionToolbar: View {
             } else {
                 barButton("xmark", label: "Disconnect", action: onDisconnect)
                 divider
-                barButton(model.keyboardVisible ? "keyboard.chevron.compact.down" : "keyboard", label: "Keyboard") {
-                    model.keyboardVisible.toggle()
+                barButton(keyboardSymbol, label: "Keyboard") {
+                    if model.laptopMode {
+                        model.deckPage = .keyboard
+                    } else {
+                        model.keyboardVisible.toggle()
+                    }
                 }
-                Menu {
-                    Picker("Input mode", selection: $model.inputMode) {
-                        ForEach(InputMode.allCases) { mode in
-                            Label(mode.title, systemImage: mode.symbol).tag(mode)
+                Button {
+                    model.setLaptopMode(!model.laptopMode)
+                } label: {
+                    icon("laptopcomputer")
+                        .foregroundStyle(model.laptopMode ? Color.accentColor : Color.white)
+                }
+                .accessibilityLabel("Laptop mode")
+                Group {
+                    Menu {
+                        Picker("Input mode", selection: $model.inputMode) {
+                            ForEach(InputMode.allCases) { mode in
+                                Label(mode.title, systemImage: mode.symbol).tag(mode)
+                            }
                         }
+                    } label: {
+                        icon(model.inputMode.symbol)
                     }
-                } label: {
-                    icon(model.inputMode.symbol)
-                }
-                .accessibilityLabel("Input mode")
-                Menu {
-                    Button("Ctrl + Alt + Del") { model.sendCombo([KeySym.controlL, KeySym.altL, KeySym.delete]) }
-                    Button("Task Manager  (Ctrl+Shift+Esc)") { model.sendCombo([KeySym.controlL, KeySym.shiftL, KeySym.escape]) }
-                    Button("Start Menu  (Win)") { model.tapKey(KeySym.superL) }
-                    Button("Run  (Win+R)") { model.sendCombo([KeySym.superL, UInt32(UInt8(ascii: "r"))]) }
-                    Button("Show Desktop  (Win+D)") { model.sendCombo([KeySym.superL, UInt32(UInt8(ascii: "d"))]) }
-                    Button("Switch Apps  (Alt+Tab)") { model.sendCombo([KeySym.altL, KeySym.tab]) }
-                    Button("Close Window  (Alt+F4)") { model.sendCombo([KeySym.altL, KeySym.function(4)]) }
-                    Button("Print Screen") { model.tapKey(KeySym.printScreen) }
-                } label: {
-                    icon("command")
-                }
-                .accessibilityLabel("Special keys")
-                Menu {
-                    Button("Send iPhone Clipboard to PC", systemImage: "arrow.up.doc.on.clipboard") {
-                        model.sendClipboardToRemote()
+                    .accessibilityLabel("Input mode")
+                    Menu {
+                        Button("Ctrl + Alt + Del") { model.sendCombo([KeySym.controlL, KeySym.altL, KeySym.delete]) }
+                        Button("Task Manager  (Ctrl+Shift+Esc)") { model.sendCombo([KeySym.controlL, KeySym.shiftL, KeySym.escape]) }
+                        Button("Start Menu  (Win)") { model.tapKey(KeySym.superL) }
+                        Button("Run  (Win+R)") { model.sendCombo([KeySym.superL, UInt32(UInt8(ascii: "r"))]) }
+                        Button("Show Desktop  (Win+D)") { model.sendCombo([KeySym.superL, UInt32(UInt8(ascii: "d"))]) }
+                        Button("Switch Apps  (Alt+Tab)") { model.sendCombo([KeySym.altL, KeySym.tab]) }
+                        Button("Close Window  (Alt+F4)") { model.sendCombo([KeySym.altL, KeySym.function(4)]) }
+                        Button("Print Screen") { model.tapKey(KeySym.printScreen) }
+                    } label: {
+                        icon("command")
                     }
-                    Button("Type Clipboard as Keystrokes", systemImage: "keyboard.badge.ellipsis") {
-                        model.typeClipboard()
+                    .accessibilityLabel("Special keys")
+                    Menu {
+                        Button("Send iPhone Clipboard to PC", systemImage: "arrow.up.doc.on.clipboard") {
+                            model.sendClipboardToRemote()
+                        }
+                        Button("Type Clipboard as Keystrokes", systemImage: "keyboard.badge.ellipsis") {
+                            model.typeClipboard()
+                        }
+                    } label: {
+                        icon("doc.on.clipboard")
                     }
-                } label: {
-                    icon("doc.on.clipboard")
+                    .accessibilityLabel("Clipboard")
                 }
-                .accessibilityLabel("Clipboard")
                 barButton("arrow.up.left.and.arrow.down.right", label: "Fit to screen") {
                     model.fitToScreen()
                 }
@@ -214,6 +245,11 @@ struct SessionToolbar: View {
         .overlay(Capsule().strokeBorder(.white.opacity(0.12)))
         .foregroundStyle(.white)
         .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
+    }
+
+    private var keyboardSymbol: String {
+        if model.laptopMode { return "keyboard" }
+        return model.keyboardVisible ? "keyboard.chevron.compact.down" : "keyboard"
     }
 
     private var divider: some View {
