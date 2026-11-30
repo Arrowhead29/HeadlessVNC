@@ -51,6 +51,13 @@ final class RFBClient {
     private let makeStream: (Config) throws -> ByteStream
     private let lock = NSLock()
     private var _supportsFileTransfer = false
+    private var _connectionInfo = ""
+    private var _capabilitySummary = ""
+    /// Security types the server offered, and whether we're mid-way through TightVNC's
+    /// own negotiation (so a failure there can fall back to plain VNC authentication).
+    private var offeredSecurityTypes: [UInt8] = []
+    private var negotiatingTight = false
+    private var avoidTight = false
     private var _fileTransferReply: ((FileTransferReply) -> Void)?
     private var _fileTransferClosed: (() -> Void)?
 
@@ -59,6 +66,20 @@ final class RFBClient {
         lock.lock()
         defer { lock.unlock() }
         return _supportsFileTransfer
+    }
+
+    /// How we signed in, for troubleshooting (e.g. "TightVNC · VNC password").
+    var connectionInfo: String {
+        lock.lock()
+        defer { lock.unlock() }
+        return _connectionInfo
+    }
+
+    /// The TightVNC message codes the server listed, when file transfer wasn't among them.
+    var capabilitySummary: String {
+        lock.lock()
+        defer { lock.unlock() }
+        return _capabilitySummary
     }
 
     /// File-transfer replies (called on the protocol thread), and a call when the connection ends.
@@ -140,30 +161,51 @@ final class RFBClient {
     }
 
     private func run() {
-        do {
-            delegate?.rfbClient(self, didChangeState: .connecting)
-            let s = try makeStream(config)
-            lock.lock()
-            stream = s
-            let wasCancelled = cancelled
-            lock.unlock()
-            if wasCancelled {
-                s.close()
-                delegate?.rfbClient(self, didChangeState: .disconnected(nil))
+        delegate?.rfbClient(self, didChangeState: .connecting)
+        var mayRetryWithoutTight = true
+        while true {
+            do {
+                let s = try makeStream(config)
+                lock.lock()
+                stream = s
+                let wasCancelled = cancelled
+                lock.unlock()
+                if wasCancelled {
+                    s.close()
+                    delegate?.rfbClient(self, didChangeState: .disconnected(nil))
+                    return
+                }
+                let reader = RFBReader(stream: s)
+                negotiatingTight = false
+                try handshake(reader)
+                try messageLoop(reader)
+                return
+            } catch {
+                lock.lock()
+                let s = stream
+                let wasCancelled = cancelled
+                let ftClosed = _fileTransferClosed
+                lock.unlock()
+                s?.close()
+                // TightVNC's own sign-in failed part-way: try once more with plain VNC auth.
+                if !wasCancelled, mayRetryWithoutTight, negotiatingTight,
+                   offeredSecurityTypes.contains(2), Self.canRetryWithoutTight(error) {
+                    mayRetryWithoutTight = false
+                    avoidTight = true
+                    continue
+                }
+                ftClosed?()
+                delegate?.rfbClient(self, didChangeState: .disconnected(wasCancelled ? nil : error))
                 return
             }
-            let reader = RFBReader(stream: s)
-            try handshake(reader)
-            try messageLoop(reader)
-        } catch {
-            lock.lock()
-            let s = stream
-            let wasCancelled = cancelled
-            let ftClosed = _fileTransferClosed
-            lock.unlock()
-            s?.close()
-            ftClosed?()
-            delegate?.rfbClient(self, didChangeState: .disconnected(wasCancelled ? nil : error))
+        }
+    }
+
+    private static func canRetryWithoutTight(_ error: Error) -> Bool {
+        guard let rfb = error as? RFBError else { return true }
+        switch rfb {
+        case .authFailed, .passwordRequired: return false
+        default: return true
         }
     }
 
@@ -200,7 +242,12 @@ final class RFBClient {
             let count = Int(try r.u8())
             if count == 0 { throw RFBError.serverRefused(try readReason(r)) }
             let offered = try r.bytes(count)
-            if offered.contains(1) {
+            offeredSecurityTypes = offered
+            // Prefer TightVNC's own negotiation: it carries the extras (file transfer, cursor
+            // position) and still signs in with the normal VNC password.
+            if offered.contains(16), !avoidTight {
+                securityType = 16
+            } else if offered.contains(1) {
                 securityType = 1
             } else if offered.contains(2) {
                 securityType = 2
@@ -222,6 +269,7 @@ final class RFBClient {
             try readSecurityResult(r, minor: minorUsed)
         case 16:
             tightExtensions = true
+            negotiatingTight = true
             try tightSecurity(r, minor: minorUsed)
         default:
             throw RFBError.noSupportedSecurity([securityType])
@@ -237,6 +285,17 @@ final class RFBClient {
         let nameBytes = try r.bytes(nameLength)
         let name = String(bytes: nameBytes, encoding: .utf8) ?? String(bytes: nameBytes, encoding: .isoLatin1) ?? ""
         if tightExtensions { try readTightInteractionCaps(r) }
+        negotiatingTight = false
+        let info: String
+        switch securityType {
+        case 16: info = "TightVNC sign-in"
+        case 2: info = "Plain VNC password (TightVNC extras unavailable)"
+        case 1: info = "No password"
+        default: info = "Security type \(securityType)"
+        }
+        lock.lock()
+        _connectionInfo = info
+        lock.unlock()
 
         framebuffer.resize(width: width, height: height)
         delegate?.rfbClient(self, didResizeTo: width, height: height)
@@ -346,6 +405,12 @@ final class RFBClient {
         try r.skip(encodings * 16)
         let ft = clientCaps.contains(Int32(bitPattern: FTCode.fileListRequest))
             && serverCaps.contains(Int32(bitPattern: FTCode.fileListReply))
+        if !ft {
+            let names = (serverCaps + clientCaps).map { String(format: "%08X", UInt32(bitPattern: $0)) }
+            lock.lock()
+            _capabilitySummary = names.joined(separator: " ")
+            lock.unlock()
+        }
         lock.lock()
         _supportsFileTransfer = ft
         lock.unlock()

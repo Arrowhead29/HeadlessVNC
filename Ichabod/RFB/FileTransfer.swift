@@ -281,6 +281,13 @@ final class FileTransferService: @unchecked Sendable {
 
     var isAvailable: Bool { client?.supportsFileTransfer ?? false }
 
+    /// How the session signed in and what the server listed — shown when file transfer is off.
+    var diagnostics: String {
+        guard let client else { return "Not connected." }
+        let caps = client.capabilitySummary
+        return caps.isEmpty ? client.connectionInfo : "\(client.connectionInfo)\nServer messages: \(caps)"
+    }
+
     init(client: RFBClient) {
         self.client = client
         client.setFileTransferHandlers(

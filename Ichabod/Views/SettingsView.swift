@@ -43,6 +43,11 @@ struct SettingsView: View {
                             SettingsIcon(symbol: "hand.tap.fill", color: .pink)
                         }
                     }
+                    NavigationLink {
+                        HapticsTestView()
+                    } label: {
+                        Label { Text("Test Haptics") } icon: { SettingsIcon(symbol: "waveform", color: .purple) }
+                    }
                     Toggle(isOn: $syncClipboard) {
                         Label {
                             VStack(alignment: .leading, spacing: 1) {
@@ -192,5 +197,45 @@ private struct HingeTextObserver: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+/// Plays each kind of haptic so we can tell which ones this iPhone actually produces.
+struct HapticsTestView: View {
+    @State private var status = HapticEngine.shared.status
+    @State private var swiftUITrigger = 0
+
+    var body: some View {
+        List {
+            Section {
+                LabeledContent("Core Haptics", value: HapticEngine.shared.supportsHaptics ? "Supported" : "Not supported")
+                LabeledContent("Engine", value: status)
+            }
+            Section {
+                Button("Core Haptics: Key") { play(.key) }
+                Button("Core Haptics: Click") { play(.click) }
+                Button("Core Haptics: Press") { play(.press) }
+            } header: {
+                Text("Ichabod's Haptics")
+            }
+            Section {
+                Button("UIKit: Light") { HapticEngine.shared.playUIKit(.light) }
+                Button("UIKit: Heavy") { HapticEngine.shared.playUIKit(.heavy) }
+                Button("SwiftUI: Impact") { swiftUITrigger += 1 }
+                    .sensoryFeedback(.impact(weight: .heavy), trigger: swiftUITrigger)
+                Button("System: Success") { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+            } header: {
+                Text("iOS Built-In Haptics")
+            } footer: {
+                Text("If none of these buzz, check Settings \u{203A} Sounds & Haptics \u{203A} System Haptics, and Settings \u{203A} Accessibility \u{203A} Touch \u{203A} Vibration.")
+            }
+        }
+        .navigationTitle("Test Haptics")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func play(_ kind: HapticEngine.Kind) {
+        HapticEngine.shared.play(kind, force: true)
+        status = HapticEngine.shared.status
     }
 }

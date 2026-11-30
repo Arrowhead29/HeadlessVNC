@@ -37,7 +37,15 @@ final class HapticEngine {
         }
     }
 
-    private let supportsHaptics = CHHapticEngine.capabilitiesForHardware().supportsHaptics
+    let supportsHaptics = CHHapticEngine.capabilitiesForHardware().supportsHaptics
+    /// Last Core Haptics problem, for the test screen.
+    private(set) var lastError: String?
+
+    var status: String {
+        if !supportsHaptics { return "Core Haptics not supported" }
+        if let lastError { return "Error: \(lastError)" }
+        return running ? "Running" : "Idle"
+    }
     private var engine: CHHapticEngine?
     private var running = false
     private var players: [Kind: CHHapticPatternPlayer] = [:]
@@ -57,8 +65,8 @@ final class HapticEngine {
         }
     }
 
-    func play(_ kind: Kind) {
-        guard AppSettings.haptics else { return }
+    func play(_ kind: Kind, force: Bool = false) {
+        guard force || AppSettings.haptics else { return }
         guard supportsHaptics else {
             playFallback(kind)
             return
@@ -66,6 +74,7 @@ final class HapticEngine {
         do {
             try startIfNeeded()
             try player(for: kind).start(atTime: CHHapticTimeImmediate)
+            lastError = nil
         } catch {
             // Engine was reset (e.g. after the app was in the background): rebuild once.
             players.removeAll()
@@ -73,10 +82,19 @@ final class HapticEngine {
             do {
                 try startIfNeeded()
                 try player(for: kind).start(atTime: CHHapticTimeImmediate)
+                lastError = nil
             } catch {
+                lastError = error.localizedDescription
                 playFallback(kind)
             }
         }
+    }
+
+    /// UIKit's standard feedback, for comparison on the test screen.
+    func playUIKit(_ style: UIImpactFeedbackGenerator.FeedbackStyle) {
+        let generator = UIImpactFeedbackGenerator(style: style)
+        generator.prepare()
+        generator.impactOccurred()
     }
 
     // MARK: Internals

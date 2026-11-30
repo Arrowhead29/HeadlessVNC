@@ -161,7 +161,13 @@ struct FileBrowserView: View {
                     ContentUnavailableView {
                         Label("File Transfer Is Off", systemImage: "folder.badge.minus")
                     } description: {
-                        Text("On the PC, open TightVNC Server's settings and turn on \u{201C}Enable file transfers\u{201D} on the Server tab. Then reconnect.")
+                        VStack(spacing: 12) {
+                            Text("On the PC, open TightVNC Server's settings and turn on \u{201C}Enable file transfers\u{201D} on the Server tab. Then reconnect.")
+                            Text(browser.service?.diagnostics ?? "")
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.tertiary)
+                                .textSelection(.enabled)
+                        }
                     }
                     .navigationTitle("Files")
                     .navigationBarTitleDisplayMode(.inline)
