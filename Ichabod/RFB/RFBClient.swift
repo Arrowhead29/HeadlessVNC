@@ -6,6 +6,8 @@ protocol RFBClientDelegate: AnyObject {
     func rfbClient(_ client: RFBClient, didResizeTo width: Int, height: Int)
     func rfbClientDidUpdateFramebuffer(_ client: RFBClient)
     func rfbClient(_ client: RFBClient, didReceiveCursor cursor: RemoteCursor?)
+    /// The pointer moved on the PC itself (someone using its mouse), in framebuffer pixels.
+    func rfbClient(_ client: RFBClient, serverMovedPointerTo x: Int, y: Int)
     /// Monitor layout inside the framebuffer (TightVNC DesktopConfiguration or ExtendedDesktopSize).
     func rfbClient(_ client: RFBClient, didReceiveScreens screens: [RemoteScreen])
     func rfbClient(_ client: RFBClient, didReceiveClipboard text: String)
@@ -48,6 +50,24 @@ final class RFBClient {
 
     private let makeStream: (Config) throws -> ByteStream
     private let lock = NSLock()
+    private var _supportsFileTransfer = false
+    private var _fileTransferReply: ((FileTransferReply) -> Void)?
+    private var _fileTransferClosed: (() -> Void)?
+
+    /// True when the server is TightVNC with file transfers enabled.
+    var supportsFileTransfer: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return _supportsFileTransfer
+    }
+
+    /// File-transfer replies (called on the protocol thread), and a call when the connection ends.
+    func setFileTransferHandlers(reply: ((FileTransferReply) -> Void)?, closed: (() -> Void)?) {
+        lock.lock()
+        _fileTransferReply = reply
+        _fileTransferClosed = closed
+        lock.unlock()
+    }
     private var stream: ByteStream?
     private var cancelled = false
     private var thread: Thread?
@@ -139,8 +159,10 @@ final class RFBClient {
             lock.lock()
             let s = stream
             let wasCancelled = cancelled
+            let ftClosed = _fileTransferClosed
             lock.unlock()
             s?.close()
+            ftClosed?()
             delegate?.rfbClient(self, didChangeState: .disconnected(wasCancelled ? nil : error))
         }
     }
@@ -214,7 +236,7 @@ final class RFBClient {
         guard nameLength <= 1 << 20 else { throw RFBError.protocolError("desktop name too long") }
         let nameBytes = try r.bytes(nameLength)
         let name = String(bytes: nameBytes, encoding: .utf8) ?? String(bytes: nameBytes, encoding: .isoLatin1) ?? ""
-        if tightExtensions { try skipTightInteractionCaps(r) }
+        if tightExtensions { try readTightInteractionCaps(r) }
 
         framebuffer.resize(width: width, height: height)
         delegate?.rfbClient(self, didResizeTo: width, height: height)
@@ -257,7 +279,7 @@ final class RFBClient {
     }
 
     private func readTightCapabilities(_ r: RFBReader, count: Int) throws -> [TightCapability] {
-        guard count <= 64 else { throw RFBError.protocolError("too many Tight capabilities (\(count))") }
+        guard count <= 256 else { throw RFBError.protocolError("too many Tight capabilities (\(count))") }
         var caps: [TightCapability] = []
         for _ in 0..<count {
             let code = try r.s32()
@@ -311,12 +333,22 @@ final class RFBClient {
         }
     }
 
-    private func skipTightInteractionCaps(_ r: RFBReader) throws {
+    /// TightVNC lists the extra messages it understands after ServerInit. File transfer
+    /// messages only appear there when "Enable file transfers" is on in the server, and sending
+    /// them otherwise would make it drop the connection — so this is what we check.
+    private func readTightInteractionCaps(_ r: RFBReader) throws {
         let serverMessages = Int(try r.u16())
         let clientMessages = Int(try r.u16())
         let encodings = Int(try r.u16())
         _ = try r.u16()
-        try r.skip((serverMessages + clientMessages + encodings) * 16)
+        let serverCaps = try readTightCapabilities(r, count: serverMessages).map(\.code)
+        let clientCaps = try readTightCapabilities(r, count: clientMessages).map(\.code)
+        try r.skip(encodings * 16)
+        let ft = clientCaps.contains(Int32(bitPattern: FTCode.fileListRequest))
+            && serverCaps.contains(Int32(bitPattern: FTCode.fileListReply))
+        lock.lock()
+        _supportsFileTransfer = ft
+        lock.unlock()
     }
 
     // MARK: Message loop
@@ -351,6 +383,14 @@ final class RFBClient {
                 }
             case 150: // EndOfContinuousUpdates
                 break
+            case 0xFC: // TightVNC extension message: 4-byte code starting with 0xFC
+                let rest = try r.bytes(3)
+                let code = UInt32(0xFC) << 24 | UInt32(rest[0]) << 16 | UInt32(rest[1]) << 8 | UInt32(rest[2])
+                let reply = try readFileTransferReply(code: code, r)
+                lock.lock()
+                let handler = _fileTransferReply
+                lock.unlock()
+                handler?(reply)
             case 248: // ServerFence
                 try r.skip(3)
                 _ = try r.u32()
@@ -413,6 +453,9 @@ final class RFBClient {
                 continue
             case RFBEncoding.cursor:
                 try readCursor(r, hotX: x, hotY: y, width: w, height: h)
+                continue
+            case RFBEncoding.pointerPos:
+                delegate?.rfbClient(self, serverMovedPointerTo: x, y: y)
                 continue
             default:
                 break
@@ -501,6 +544,7 @@ final class RFBClient {
             RFBEncoding.desktopSize,
             RFBEncoding.extendedDesktopSize,
             RFBEncoding.cursor,
+            RFBEncoding.pointerPos,
             RFBEncoding.lastRect,
             RFBEncoding.compressLevel(config.quality.compressLevel),
         ]
@@ -528,6 +572,11 @@ final class RFBClient {
 
     func sendKey(_ keysym: UInt32, down: Bool) {
         send([4, down ? 1 : 0, 0, 0] + Self.be32(keysym))
+    }
+
+    /// Sends a raw TightVNC file-transfer request (already encoded).
+    func sendFileTransferRequest(_ bytes: [UInt8]) {
+        send(bytes)
     }
 
     func sendClipboard(_ text: String) {

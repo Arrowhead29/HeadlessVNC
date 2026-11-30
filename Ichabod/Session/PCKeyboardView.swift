@@ -81,7 +81,6 @@ final class PCKeyboardView: UIView {
     private var usedWhileHeld: Set<Modifier> = []
     private var holdTimers: [Modifier: DispatchWorkItem] = [:]
     private var capsOn = false
-    private let feedback = UIImpactFeedbackGenerator(style: .light)
 
     override init(frame: CGRect) {
         rows = PCKeyboardView.layout()
@@ -258,7 +257,7 @@ final class PCKeyboardView: UIView {
         let key = rows[index.row][index.col]
         let cap = caps[index.row][index.col]
         cap.isPressed = true
-        if AppSettings.haptics { feedback.impactOccurred(intensity: 0.55) }
+        HapticEngine.shared.play(.key)
 
         switch key.kind {
         case .modifier(let m):

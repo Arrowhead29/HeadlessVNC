@@ -76,7 +76,7 @@ final class InputController: NSObject, UIGestureRecognizerDelegate {
             session.movePointer(to: p)
         }
         session.click(RFBClient.Button.left)
-        Haptics.tap()
+        HapticEngine.shared.play(.click)
     }
 
     @objc private func handleTwoFingerTap(_ g: UITapGestureRecognizer) {
@@ -85,7 +85,7 @@ final class InputController: NSObject, UIGestureRecognizerDelegate {
             session.movePointer(to: p)
         }
         session.click(RFBClient.Button.right)
-        Haptics.tap()
+        HapticEngine.shared.play(.click)
     }
 
     @objc private func handleHold(_ g: UILongPressGestureRecognizer) {

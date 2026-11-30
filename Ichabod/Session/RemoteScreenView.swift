@@ -157,6 +157,36 @@ final class RemoteScreenView: MTKView {
         setNeedsDisplay()
     }
 
+    /// Zoom to an absolute level (1 = fit) with `p` (framebuffer pixels) in the middle, animated.
+    func setZoom(_ level: CGFloat, centeredOn p: CGPoint) {
+        let target = min(maxZoom, max(1, level))
+        let startZoom = zoomLevel
+        let startOffset = offset
+        // Where we'd end up: the point centred in the visible area, then clamped.
+        zoomLevel = target
+        let v = visibleRect
+        let origin = visibleRegion.origin
+        offset = CGPoint(x: v.midX - (p.x - origin.x) * scale, y: v.midY - (p.y - origin.y) * scale)
+        clampOffset()
+        let endOffset = offset
+        zoomLevel = startZoom
+        offset = startOffset
+        zoomAnimation?.invalidate()
+        let animation = ZoomAnimation(duration: 0.28) { [weak self] t in
+            guard let self else { return }
+            let e = 1 - pow(1 - t, 3) // ease out
+            self.zoomLevel = startZoom + (target - startZoom) * e
+            self.offset = CGPoint(x: startOffset.x + (endOffset.x - startOffset.x) * e,
+                                  y: startOffset.y + (endOffset.y - startOffset.y) * e)
+            if t >= 1 { self.clampOffset() }
+            self.setNeedsDisplay()
+        }
+        zoomAnimation = animation
+        animation.start()
+    }
+
+    private var zoomAnimation: ZoomAnimation?
+
     func pan(by delta: CGPoint) {
         offset.x += delta.x
         offset.y += delta.y
@@ -187,6 +217,37 @@ final class RemoteScreenView: MTKView {
         super.safeAreaInsetsDidChange()
         clampOffset()
         setNeedsDisplay()
+    }
+}
+
+/// Drives a short animation off the display refresh.
+private final class ZoomAnimation: NSObject {
+    private let duration: CFTimeInterval
+    private let step: (CGFloat) -> Void
+    private var link: CADisplayLink?
+    private var startTime: CFTimeInterval = 0
+
+    init(duration: CFTimeInterval, step: @escaping (CGFloat) -> Void) {
+        self.duration = duration
+        self.step = step
+    }
+
+    func start() {
+        startTime = CACurrentMediaTime()
+        let link = CADisplayLink(target: self, selector: #selector(tick))
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    func invalidate() {
+        link?.invalidate()
+        link = nil
+    }
+
+    @objc private func tick() {
+        let t = min(1, CGFloat((CACurrentMediaTime() - startTime) / duration))
+        step(t)
+        if t >= 1 { invalidate() }
     }
 }
 

@@ -27,8 +27,12 @@ final class SessionModel: Identifiable {
     var screens: [RemoteScreen] = []
     /// Index into `screens` being shown, or nil for the whole desktop.
     var selectedScreen: Int?
+    /// The PC allows file transfer (TightVNC with "Enable file transfers" on).
+    var canTransferFiles = false
+    var showFiles = false
 
     @ObservationIgnored private(set) var client: RFBClient?
+    @ObservationIgnored private(set) var files: FileTransferService?
     @ObservationIgnored weak var canvas: SessionCanvasView?
     @ObservationIgnored private var password: String?
     private let persist: Bool
@@ -39,6 +43,9 @@ final class SessionModel: Identifiable {
     // Pointer state, in framebuffer pixels.
     @ObservationIgnored private(set) var pointer = CGPoint.zero
     @ObservationIgnored private var buttons: UInt8 = 0
+    /// When we last sent a pointer event; position reports from the PC right after that are
+    /// echoes of our own movement and are ignored.
+    @ObservationIgnored private var lastLocalPointerTime: CFTimeInterval = 0
     @ObservationIgnored private var lastServerClipboard: String?
     @ObservationIgnored private var scrollRemainder = CGPoint.zero
     @ObservationIgnored private var laptopModeIsAutomatic = false
@@ -81,6 +88,8 @@ final class SessionModel: Identifiable {
         let c = RFBClient(config: config)
         c.delegate = self
         client = c
+        files = FileTransferService(client: c)
+        canTransferFiles = false
         screen?.attach(framebuffer: c.framebuffer)
         c.start()
     }
@@ -91,6 +100,9 @@ final class SessionModel: Identifiable {
         client?.delegate = nil
         client?.stop()
         client = nil
+        files = nil
+        canTransferFiles = false
+        showFiles = false
     }
 
     func submitPassword(_ value: String) {
@@ -111,6 +123,18 @@ final class SessionModel: Identifiable {
 
     func fitToScreen() {
         screen?.resetZoom()
+    }
+
+    /// Zoom relative to "fit" (1 = whole desktop), centred on the pointer.
+    func setZoom(_ level: CGFloat) {
+        screen?.setZoom(level, centeredOn: pointer)
+    }
+
+    /// Pinch on the laptop-mode trackpad: zoom the desktop around the pointer.
+    func zoomAroundPointer(by factor: CGFloat) {
+        guard let screen else { return }
+        screen.zoom(by: factor, around: screen.viewPoint(fromFramebuffer: pointer))
+        screen.ensureVisible(framebufferPoint: pointer)
     }
 
     func setLaptopMode(_ on: Bool) {
@@ -246,6 +270,7 @@ final class SessionModel: Identifiable {
 
     /// Positive dy scrolls down, positive dx scrolls right (one wheel notch per unit).
     func scroll(dx: Int, dy: Int) {
+        lastLocalPointerTime = CACurrentMediaTime()
         let vertical = dy > 0 ? RFBClient.Button.wheelDown : RFBClient.Button.wheelUp
         for _ in 0..<min(abs(dy), 20) {
             client?.sendPointer(x: Int(pointer.x), y: Int(pointer.y), buttons: buttons | vertical)
@@ -259,6 +284,7 @@ final class SessionModel: Identifiable {
     }
 
     private func sendPointer() {
+        lastLocalPointerTime = CACurrentMediaTime()
         client?.sendPointer(x: Int(pointer.x), y: Int(pointer.y), buttons: buttons)
     }
 
@@ -341,6 +367,7 @@ extension SessionModel: RFBClientDelegate {
                 self.desktopName = name
                 self.phase = .connected
                 self.hasConnectedOnce = true
+                self.canTransferFiles = client.supportsFileTransfer
                 if self.persist, self.host.rememberPassword, let pw = self.password,
                    Keychain.password(for: self.host.id) != pw {
                     Keychain.setPassword(pw, for: self.host.id)
@@ -405,6 +432,19 @@ extension SessionModel: RFBClientDelegate {
         }
     }
 
+    func rfbClient(_ client: RFBClient, serverMovedPointerTo x: Int, y: Int) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, client === self.client else { return }
+            // Ignore reports while we're moving the pointer ourselves (they're our own echo).
+            guard self.buttons == 0, CACurrentMediaTime() - self.lastLocalPointerTime > 0.8 else { return }
+            let p = CGPoint(x: x, y: y)
+            guard p != self.pointer else { return }
+            self.pointer = p
+            self.screen?.cursorPosition = p
+            self.screen?.ensureVisible(framebufferPoint: p)
+        }
+    }
+
     func rfbClient(_ client: RFBClient, didReceiveCursor cursor: RemoteCursor?) {
         DispatchQueue.main.async { [weak self] in
             self?.screen?.setCursor(cursor)
@@ -427,15 +467,10 @@ extension SessionModel: RFBClientDelegate {
 // MARK: - Haptics
 
 enum Haptics {
-    static func tap() {
-        guard AppSettings.haptics else { return }
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-    }
-
-    static func press() {
-        guard AppSettings.haptics else { return }
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-    }
+    /// Light tick for UI actions (toolbar, shortcuts).
+    static func tap() { HapticEngine.shared.play(.click) }
+    /// Firmer bump, e.g. pressing and holding to drag.
+    static func press() { HapticEngine.shared.play(.press) }
 
     static func success() {
         guard AppSettings.haptics else { return }

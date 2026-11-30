@@ -96,6 +96,13 @@ final class TrackpadView: UIView, UIGestureRecognizerDelegate {
     private let pan = UIPanGestureRecognizer()
     private let scrollPan = UIPanGestureRecognizer()
     private let hold = UILongPressGestureRecognizer()
+    private let pinch = UIPinchGestureRecognizer()
+
+    /// A two-finger gesture on the pad is either a scroll or a pinch-to-zoom; decide once.
+    private enum TwoFingerMode { case undecided, scroll, zoom }
+    private var twoFingerMode = TwoFingerMode.undecided
+    private var pinchScale: CGFloat = 1
+    private var scrollTravel: CGFloat = 0
 
     init(session: SessionModel) {
         self.session = session
@@ -127,7 +134,8 @@ final class TrackpadView: UIView, UIGestureRecognizerDelegate {
         hold.minimumPressDuration = 0.3
         hold.allowableMovement = 12
         hold.addTarget(self, action: #selector(handleHold(_:)))
-        for g in [tap, twoFingerTap, pan, scrollPan, hold] as [UIGestureRecognizer] {
+        pinch.addTarget(self, action: #selector(handlePinch(_:)))
+        for g in [tap, twoFingerTap, pan, scrollPan, hold, pinch] as [UIGestureRecognizer] {
             g.delegate = self
             pad.addGestureRecognizer(g)
         }
@@ -166,7 +174,7 @@ final class TrackpadView: UIView, UIGestureRecognizerDelegate {
             buttonTouches[ObjectIdentifier(touch)] = b
             session?.setButton(b, down: true)
             setHighlight(b, true)
-            Haptics.tap()
+            HapticEngine.shared.play(.press)
         }
         super.touchesBegan(touches, with: event)
     }
@@ -176,6 +184,7 @@ final class TrackpadView: UIView, UIGestureRecognizerDelegate {
             guard let b = buttonTouches.removeValue(forKey: ObjectIdentifier(touch)) else { continue }
             session?.setButton(b, down: false)
             setHighlight(b, false)
+            HapticEngine.shared.play(.release)
         }
         super.touchesEnded(touches, with: event)
     }
@@ -199,19 +208,19 @@ final class TrackpadView: UIView, UIGestureRecognizerDelegate {
     // MARK: Pad gestures
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-        false
+        (g === scrollPan && other === pinch) || (g === pinch && other === scrollPan)
     }
 
     @objc private func handleTap(_ g: UITapGestureRecognizer) {
         guard g.state == .ended else { return }
         session?.click(RFBClient.Button.left)
-        Haptics.tap()
+        HapticEngine.shared.play(.click)
     }
 
     @objc private func handleTwoFingerTap(_ g: UITapGestureRecognizer) {
         guard g.state == .ended else { return }
         session?.click(RFBClient.Button.right)
-        Haptics.tap()
+        HapticEngine.shared.play(.click)
     }
 
     @objc private func handlePan(_ g: UIPanGestureRecognizer) {
@@ -224,7 +233,40 @@ final class TrackpadView: UIView, UIGestureRecognizerDelegate {
     @objc private func handleScroll(_ g: UIPanGestureRecognizer) {
         let t = g.translation(in: pad)
         g.setTranslation(.zero, in: pad)
+        switch g.state {
+        case .began:
+            if pinch.state != .changed { twoFingerMode = .undecided }
+            scrollTravel = 0
+        case .ended, .cancelled, .failed:
+            if pinch.state != .changed { twoFingerMode = .undecided }
+        default:
+            break
+        }
+        scrollTravel += hypot(t.x, t.y)
+        if twoFingerMode == .undecided, scrollTravel > 14 { twoFingerMode = .scroll }
+        guard twoFingerMode == .scroll else { return }
         session?.scrollGesture(translation: t, began: g.state == .began)
+    }
+
+    /// Pinch on the pad zooms the desktop around the pointer (handy in laptop mode).
+    @objc private func handlePinch(_ g: UIPinchGestureRecognizer) {
+        switch g.state {
+        case .began:
+            pinchScale = 1
+        case .changed:
+            pinchScale *= g.scale
+            if twoFingerMode == .undecided, abs(log(pinchScale)) > 0.12 {
+                twoFingerMode = .zoom
+                HapticEngine.shared.play(.key)
+                session?.zoomAroundPointer(by: pinchScale)
+            } else if twoFingerMode == .zoom {
+                session?.zoomAroundPointer(by: g.scale)
+            }
+            g.scale = 1
+        default:
+            if twoFingerMode == .zoom { twoFingerMode = .undecided }
+            pinchScale = 1
+        }
     }
 
     @objc private func handleHold(_ g: UILongPressGestureRecognizer) {

@@ -13,6 +13,7 @@ enum RFBEncoding {
     static let desktopConfiguration: Int32 = -222   // TightVNC: framebuffer size + monitor layout
     static let desktopSize: Int32 = -223
     static let lastRect: Int32 = -224
+    static let pointerPos: Int32 = -232            // TightVNC: where the PC's own pointer is
     static let cursor: Int32 = -239
     static let extendedDesktopSize: Int32 = -308
 

@@ -43,7 +43,12 @@ struct SessionView: View {
         .preferredColorScheme(.dark)
         .onAppear {
             UIApplication.shared.isIdleTimerDisabled = true
+            HapticEngine.shared.prepare()
             model.connect()
+        }
+        .sheet(isPresented: $model.showFiles) {
+            FileBrowserView(service: model.files, computerName: model.host.displayName)
+                .preferredColorScheme(nil)
         }
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
@@ -133,39 +138,61 @@ struct SessionView: View {
     private var statusOverlay: some View {
         switch model.phase {
         case .connecting(let text):
-            VStack(spacing: 16) {
-                ProgressView().controlSize(.large).tint(.white)
-                Text(text).font(.headline).foregroundStyle(.white)
-                Text(model.host.endpointDescription).font(.subheadline).foregroundStyle(.white.opacity(0.6))
-                Button("Cancel", action: close)
-                    .buttonStyle(.bordered)
-                    .tint(.white)
-                    .padding(.top, 8)
+            VStack(spacing: 18) {
+                ComputerTile(symbolSize: 26)
+                    .frame(width: 84, height: 56)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .phaseAnimator([0.55, 1.0]) { tile, opacity in
+                        tile.opacity(opacity)
+                    } animation: { _ in .easeInOut(duration: 0.9) }
+                VStack(spacing: 4) {
+                    Text(model.host.displayName).font(.title3.weight(.semibold))
+                    Text(text).font(.subheadline).foregroundStyle(.secondary)
+                }
+                .multilineTextAlignment(.center)
+                Button("Cancel", role: .cancel, action: close)
+                    .secondaryButtonStyle()
+                    .controlSize(.large)
             }
-            .padding(28)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .padding(.horizontal, 32)
+            .padding(.vertical, 28)
+            .frame(maxWidth: 340)
+            .glassPanel(cornerRadius: 32)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .transition(.opacity.combined(with: .scale(scale: 0.96)))
 
         case .failed(let message):
-            VStack(spacing: 14) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 36))
-                    .foregroundStyle(.yellow)
-                Text("Couldn't stay connected").font(.headline)
-                Text(message)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                HStack(spacing: 12) {
-                    Button("Close", action: close).buttonStyle(.bordered)
-                    Button("Reconnect") { model.connect() }.buttonStyle(.borderedProminent)
+            VStack(spacing: 16) {
+                Image(systemName: "wifi.exclamationmark")
+                    .font(.system(size: 30, weight: .semibold))
+                    .foregroundStyle(.orange)
+                    .frame(width: 64, height: 64)
+                    .background(.orange.opacity(0.15), in: Circle())
+                VStack(spacing: 6) {
+                    Text("Can\u{2019}t Reach \(model.host.displayName)")
+                        .font(.title3.weight(.semibold))
+                        .multilineTextAlignment(.center)
+                    Text(message.trimmingCharacters(in: .whitespacesAndNewlines))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(12)
+                        .minimumScaleFactor(0.8)
                 }
-                .padding(.top, 6)
+                HStack(spacing: 12) {
+                    Button("Close", action: close)
+                        .secondaryButtonStyle()
+                    Button("Try Again") { model.connect() }
+                        .prominentButtonStyle()
+                }
+                .controlSize(.large)
             }
             .padding(28)
             .frame(maxWidth: 360)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .glassPanel(cornerRadius: 32)
+            .padding(.horizontal, 20)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .transition(.opacity.combined(with: .scale(scale: 0.96)))
 
         case .paused:
             ProgressView().tint(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -222,20 +249,23 @@ struct SessionToolbar: View {
     var onDisconnect: () -> Void
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 0) {
             if model.toolbarCollapsed {
                 Button {
                     withAnimation(.snappy) { model.toolbarCollapsed = false }
+                    Haptics.tap()
                 } label: {
                     Image(systemName: "chevron.compact.down")
                         .font(.system(size: 18, weight: .semibold))
-                        .frame(width: 64, height: 26)
+                        .frame(width: 64, height: 28)
+                        .contentShape(Rectangle())
                 }
+                .accessibilityLabel("Show toolbar")
             } else {
                 barButton("xmark", label: "Disconnect", action: onDisconnect)
                 divider
                 if !model.laptopMode {
-                    barButton(keyboardSymbol, label: "Keyboard") {
+                    barButton(model.keyboardVisible ? "keyboard.chevron.compact.down" : "keyboard", label: "Keyboard") {
                         model.keyboardVisible.toggle()
                     }
                 }
@@ -243,62 +273,15 @@ struct SessionToolbar: View {
                     model.setLaptopMode(!model.laptopMode)
                 } label: {
                     icon("laptopcomputer")
-                        .foregroundStyle(model.laptopMode ? Color.accentColor : Color.white)
+                        .foregroundStyle(model.laptopMode ? Color.accentColor : Color.primary)
                 }
                 .accessibilityLabel("Laptop mode")
-                Group {
-                    if model.screens.count > 1 {
-                        Menu {
-                            Picker("Display", selection: displaySelection) {
-                                Text("All Displays").tag(-1)
-                                ForEach(Array(model.screens.enumerated()), id: \.offset) { index, screen in
-                                    Text("Display \(index + 1)  (\(screen.width)×\(screen.height))").tag(index)
-                                }
-                            }
-                        } label: {
-                            icon("display.2")
-                        }
-                        .accessibilityLabel("Displays")
-                    }
-                    Menu {
-                        Picker("Input mode", selection: $model.inputMode) {
-                            ForEach(InputMode.allCases) { mode in
-                                Label(mode.title, systemImage: mode.symbol).tag(mode)
-                            }
-                        }
-                    } label: {
-                        icon(model.inputMode.symbol)
-                    }
-                    .accessibilityLabel("Input mode")
-                    Menu {
-                        Button("Toggle HDR  (Win+Alt+B)") { model.sendCombo([KeySym.superL, KeySym.altL, UInt32(UInt8(ascii: "b"))]) }
-                        Button("Ctrl + Alt + Del") { model.sendCombo([KeySym.controlL, KeySym.altL, KeySym.delete]) }
-                        Button("Task Manager  (Ctrl+Shift+Esc)") { model.sendCombo([KeySym.controlL, KeySym.shiftL, KeySym.escape]) }
-                        Button("Start Menu  (Win)") { model.tapKey(KeySym.superL) }
-                        Button("Run  (Win+R)") { model.sendCombo([KeySym.superL, UInt32(UInt8(ascii: "r"))]) }
-                        Button("Show Desktop  (Win+D)") { model.sendCombo([KeySym.superL, UInt32(UInt8(ascii: "d"))]) }
-                        Button("Switch Apps  (Alt+Tab)") { model.sendCombo([KeySym.altL, KeySym.tab]) }
-                        Button("Close Window  (Alt+F4)") { model.sendCombo([KeySym.altL, KeySym.function(4)]) }
-                        Button("Print Screen") { model.tapKey(KeySym.printScreen) }
-                    } label: {
-                        icon("command")
-                    }
-                    .accessibilityLabel("Special keys")
-                    Menu {
-                        Button("Send iPhone Clipboard to PC", systemImage: "arrow.up.doc.on.clipboard") {
-                            model.sendClipboardToRemote()
-                        }
-                        Button("Type Clipboard as Keystrokes", systemImage: "keyboard.badge.ellipsis") {
-                            model.typeClipboard()
-                        }
-                    } label: {
-                        icon("doc.on.clipboard")
-                    }
-                    .accessibilityLabel("Clipboard")
+                zoomMenu
+                barButton("folder", label: "Files") {
+                    model.showFiles = true
                 }
-                barButton("arrow.up.left.and.arrow.down.right", label: "Fit to screen") {
-                    model.fitToScreen()
-                }
+                specialKeysMenu
+                moreMenu
                 divider
                 barButton("chevron.compact.up", label: "Hide toolbar") {
                     withAnimation(.snappy) { model.toolbarCollapsed = true }
@@ -306,11 +289,80 @@ struct SessionToolbar: View {
             }
         }
         .padding(.horizontal, 6)
-        .padding(.vertical, 4)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(.white.opacity(0.12)))
-        .foregroundStyle(.white)
-        .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
+        .padding(.vertical, 3)
+        .glassCapsule()
+        .foregroundStyle(.primary)
+        .environment(\.colorScheme, .dark)
+    }
+
+    private var zoomMenu: some View {
+        Menu {
+            Button("Fit to Screen", systemImage: "arrow.down.right.and.arrow.up.left") { model.fitToScreen() }
+            Section("Zoom Around Pointer") {
+                Button("150%") { model.setZoom(1.5) }
+                Button("200%") { model.setZoom(2) }
+                Button("300%") { model.setZoom(3) }
+            }
+        } label: {
+            icon("plus.magnifyingglass")
+        }
+        .accessibilityLabel("Zoom")
+    }
+
+    private var specialKeysMenu: some View {
+        Menu {
+            Section {
+                Button("Ctrl + Alt + Del") { model.sendCombo([KeySym.controlL, KeySym.altL, KeySym.delete]) }
+                Button("Task Manager", systemImage: "chart.bar.doc.horizontal") { model.sendCombo([KeySym.controlL, KeySym.shiftL, KeySym.escape]) }
+                Button("Start Menu", systemImage: "square.grid.2x2") { model.tapKey(KeySym.superL) }
+                Button("Run\u{2026}", systemImage: "terminal") { model.sendCombo([KeySym.superL, UInt32(UInt8(ascii: "r"))]) }
+            }
+            Section {
+                Button("Show Desktop", systemImage: "menubar.dock.rectangle") { model.sendCombo([KeySym.superL, UInt32(UInt8(ascii: "d"))]) }
+                Button("Switch Apps", systemImage: "rectangle.on.rectangle") { model.sendCombo([KeySym.altL, KeySym.tab]) }
+                Button("Close Window", systemImage: "xmark.rectangle") { model.sendCombo([KeySym.altL, KeySym.function(4)]) }
+                Button("Print Screen", systemImage: "camera.viewfinder") { model.tapKey(KeySym.printScreen) }
+                Button("Toggle HDR", systemImage: "sun.max") { model.sendCombo([KeySym.superL, KeySym.altL, UInt32(UInt8(ascii: "b"))]) }
+            }
+        } label: {
+            icon("command")
+        }
+        .accessibilityLabel("Special keys")
+    }
+
+    private var moreMenu: some View {
+        Menu {
+            Picker(selection: $model.inputMode) {
+                ForEach(InputMode.allCases) { mode in
+                    Label(mode.title, systemImage: mode.symbol).tag(mode)
+                }
+            } label: {
+                Label("Input Mode", systemImage: model.inputMode.symbol)
+            }
+            .pickerStyle(.menu)
+            if model.screens.count > 1 {
+                Picker(selection: displaySelection) {
+                    Text("All Displays").tag(-1)
+                    ForEach(Array(model.screens.enumerated()), id: \.offset) { index, screen in
+                        Text("Display \(index + 1)  (\(screen.width)\u{00D7}\(screen.height))").tag(index)
+                    }
+                } label: {
+                    Label("Display", systemImage: "display.2")
+                }
+                .pickerStyle(.menu)
+            }
+            Section("Clipboard") {
+                Button("Send iPhone Clipboard to PC", systemImage: "arrow.up.doc.on.clipboard") {
+                    model.sendClipboardToRemote()
+                }
+                Button("Type Clipboard as Keystrokes", systemImage: "keyboard.badge.ellipsis") {
+                    model.typeClipboard()
+                }
+            }
+        } label: {
+            icon("ellipsis")
+        }
+        .accessibilityLabel("More")
     }
 
     private var displaySelection: Binding<Int> {
@@ -320,19 +372,14 @@ struct SessionToolbar: View {
         )
     }
 
-    private var keyboardSymbol: String {
-        if model.laptopMode { return "keyboard" }
-        return model.keyboardVisible ? "keyboard.chevron.compact.down" : "keyboard"
-    }
-
     private var divider: some View {
-        Rectangle().fill(.white.opacity(0.2)).frame(width: 1, height: 20).padding(.horizontal, 2)
+        Capsule().fill(.primary.opacity(0.18)).frame(width: 1, height: 18).padding(.horizontal, 3)
     }
 
     private func icon(_ name: String) -> some View {
         Image(systemName: name)
             .font(.system(size: 16, weight: .medium))
-            .frame(width: 40, height: 34)
+            .frame(width: 38, height: 36)
             .contentShape(Rectangle())
     }
 

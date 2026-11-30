@@ -19,67 +19,75 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section {
-                    VStack(alignment: .leading) {
-                        Text("Trackpad speed")
-                        Slider(value: $trackpadSpeed, in: 0.4...3.0) {
-                            Text("Trackpad speed")
-                        } minimumValueLabel: {
-                            Image(systemName: "tortoise")
-                        } maximumValueLabel: {
-                            Image(systemName: "hare")
-                        }
+                    sliderRow("Trackpad Speed", icon: "cursorarrow.motionlines", color: .blue,
+                              value: $trackpadSpeed, range: 0.4...3.0)
+                    sliderRow("Scroll Speed", icon: "arrow.up.and.down", color: .indigo,
+                              value: $scrollSpeed, range: 0.5...3.0)
+                    Toggle(isOn: $naturalScrolling) {
+                        Label { Text("Natural Scrolling") } icon: { SettingsIcon(symbol: "hand.draw.fill", color: .teal) }
                     }
-                    VStack(alignment: .leading) {
-                        Text("Scroll speed")
-                        Slider(value: $scrollSpeed, in: 0.5...3.0) {
-                            Text("Scroll speed")
-                        } minimumValueLabel: {
-                            Image(systemName: "tortoise")
-                        } maximumValueLabel: {
-                            Image(systemName: "hare")
-                        }
-                    }
-                    Toggle("Natural scrolling", isOn: $naturalScrolling)
                 } header: {
                     Text("Pointer")
                 } footer: {
-                    Text("Trackpad mode: drag to move the pointer, tap to click, two-finger tap to right-click, press and hold then drag to select, two fingers to scroll, pinch to zoom.")
+                    Text("Drag to move the pointer, tap to click, tap with two fingers to right-click, press and hold then drag to select, swipe with two fingers to scroll, and pinch to zoom.")
                 }
 
                 Section {
-                    Toggle("Laptop mode when half-folded", isOn: $autoLaptopMode)
-                    NavigationLink("Fold diagnostics") { DuoDiagnosticsView() }
+                    Toggle(isOn: $haptics) {
+                        Label {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("Haptics")
+                                Text("Keys, clicks and taps").font(.caption).foregroundStyle(.secondary)
+                            }
+                        } icon: {
+                            SettingsIcon(symbol: "hand.tap.fill", color: .pink)
+                        }
+                    }
+                    Toggle(isOn: $syncClipboard) {
+                        Label {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("Sync Clipboard")
+                                Text("Copy on the PC, paste on iPhone").font(.caption).foregroundStyle(.secondary)
+                            }
+                        } icon: {
+                            SettingsIcon(symbol: "doc.on.clipboard.fill", color: .green)
+                        }
+                    }
+                } header: {
+                    Text("Feedback & Clipboard")
+                }
+
+                Section {
+                    Toggle(isOn: $autoLaptopMode) {
+                        Label { Text("Laptop Mode When Half-Folded") } icon: { SettingsIcon(symbol: "laptopcomputer", color: .orange) }
+                    }
+                    NavigationLink {
+                        DuoDiagnosticsView()
+                    } label: {
+                        Label { Text("Fold Diagnostics") } icon: { SettingsIcon(symbol: "waveform.path.ecg", color: .gray) }
+                    }
                 } header: {
                     Text("iPhone Duo")
                 } footer: {
-                    Text("Fold iPhone Duo like a laptop and your PC moves to the top half, with a PC keyboard or trackpad on the bottom half. Lay it flat to go back to full screen.")
-                }
-
-                Section("Clipboard") {
-                    Toggle("Copy the PC's clipboard to this iPhone", isOn: $syncClipboard)
-                }
-
-                Section("Feedback") {
-                    Toggle("Haptics", isOn: $haptics)
+                    Text("Fold iPhone Duo like a laptop and your PC moves to the top half, with a PC keyboard and trackpad below. Lay it flat to go back to full screen.")
                 }
 
                 Section {
-                    Text("VNC traffic isn't encrypted. To reach your PC away from home, install Tailscale on the PC and on this iPhone, then add the PC using its Tailscale address. That avoids opening port 5900 on your router.")
-                        .font(.footnote)
+                    helpRow(icon: "globe", color: .blue,
+                            text: "In your router's settings, forward an unusual external port (like 49152) to port 5900 on the PC. Then edit the PC in Ichabod and enter your home's public IP and that port under Away From Home.")
+                    helpRow(icon: "lock.fill", color: .gray,
+                            text: "VNC traffic isn't encrypted and its password is at most 8 characters, so use a random one you don't use anywhere else.")
                 } header: {
-                    Text("Connecting away from home")
+                    Text("Connecting Away From Home")
                 }
 
                 Section {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("1. Install TightVNC Server (or UltraVNC) on the PC.")
-                        Text("2. In its settings, set a primary VNC password.")
-                        Text("3. Allow it through Windows Firewall for Private networks.")
-                        Text("4. Add the PC here by its IP address, or use Scan Network.")
-                    }
-                    .font(.footnote)
+                    helpRow(icon: "1.circle.fill", color: .orange, text: "Install TightVNC Server on the PC.")
+                    helpRow(icon: "2.circle.fill", color: .orange, text: "In its settings, set a VNC password (8 characters or fewer). On TightVNC 4, turn on Legacy VNC Passwords.")
+                    helpRow(icon: "3.circle.fill", color: .orange, text: "Allow TightVNC through Windows Firewall.")
+                    helpRow(icon: "4.circle.fill", color: .orange, text: "Add the PC here by its IP address, or use Scan Network.")
                 } header: {
-                    Text("Setting up a Windows PC")
+                    Text("Setting Up a Windows PC")
                 }
 
                 Section {
@@ -94,6 +102,30 @@ struct SettingsView: View {
                 }
             }
         }
+    }
+
+    private func sliderRow(_ title: String, icon: String, color: Color,
+                           value: Binding<Double>, range: ClosedRange<Double>) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label { Text(title) } icon: { SettingsIcon(symbol: icon, color: color) }
+            Slider(value: value, in: range) {
+                Text(title)
+            } minimumValueLabel: {
+                Image(systemName: "tortoise.fill").foregroundStyle(.secondary)
+            } maximumValueLabel: {
+                Image(systemName: "hare.fill").foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func helpRow(icon: String, color: Color, text: String) -> some View {
+        Label {
+            Text(text).font(.subheadline)
+        } icon: {
+            SettingsIcon(symbol: icon, color: color)
+        }
+        .padding(.vertical, 2)
     }
 }
 

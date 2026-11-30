@@ -18,7 +18,8 @@ struct HostListView: View {
                     grid
                 }
             }
-            .navigationTitle("Ichabod")
+            .background(Color(.systemGroupedBackground).ignoresSafeArea())
+            .navigationTitle("Computers")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button { showSettings = true } label: { Image(systemName: "gearshape") }
@@ -64,7 +65,7 @@ struct HostListView: View {
                     pendingDelete = nil
                 }
             } message: {
-                Text("Its saved password and thumbnail are removed too.")
+                Text("Its saved password is removed too.")
             }
         }
     }
@@ -80,12 +81,12 @@ struct HostListView: View {
 
     private var grid: some View {
         ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 160, maximum: 320), spacing: 16)], spacing: 22) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 158, maximum: 300), spacing: 14)], spacing: 14) {
                 ForEach(store.sortedHosts) { host in
                     Button { connect(host) } label: {
                         HostCard(host: host)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableCardStyle())
                     .contextMenu {
                         Button("Connect", systemImage: "play.fill") { connect(host) }
                         Button("Edit", systemImage: "pencil") { editing = host }
@@ -95,21 +96,34 @@ struct HostListView: View {
                     }
                 }
             }
-            .padding(.horizontal)
-            .padding(.top, 8)
-            .padding(.bottom, 24)
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
+            .padding(.bottom, 32)
         }
     }
 
     private var emptyState: some View {
         ContentUnavailableView {
-            Label("No Computers Yet", systemImage: "desktopcomputer")
+            Label {
+                Text("Add Your First PC")
+            } icon: {
+                ComputerTile(symbolSize: 34)
+                    .frame(width: 96, height: 64)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
         } description: {
-            Text("Add a Windows PC running a VNC server (TightVNC or UltraVNC), or scan your network to find one.")
+            Text("Ichabod connects to Windows PCs running TightVNC. Scan your Wi-Fi to find one, or add it by its IP address.")
         } actions: {
-            Button("Scan Network") { showScan = true }
-                .buttonStyle(.borderedProminent)
+            Button {
+                showScan = true
+            } label: {
+                Label("Scan Network", systemImage: "dot.radiowaves.left.and.right")
+                    .padding(.horizontal, 6)
+            }
+            .prominentButtonStyle()
+            .controlSize(.large)
             Button("Add Manually") { editing = Host() }
+                .secondaryButtonStyle()
         }
     }
 }
@@ -118,37 +132,44 @@ struct HostCard: View {
     let host: Host
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ZStack {
-                LinearGradient(colors: [Color(red: 1.0, green: 0.56, blue: 0.20), Color(red: 0.78, green: 0.26, blue: 0.04)],
-                               startPoint: .topLeading, endPoint: .bottomTrailing)
-                Image(systemName: "desktopcomputer")
-                    .font(.system(size: 34, weight: .light))
-                    .foregroundStyle(.white.opacity(0.9))
-            }
-            .aspectRatio(16.0 / 10.0, contentMode: .fit)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.primary.opacity(0.08)))
-            .shadow(color: .black.opacity(0.15), radius: 6, y: 3)
+        VStack(alignment: .leading, spacing: 10) {
+            ComputerTile()
+                .aspectRatio(16.0 / 10.0, contentMode: .fit)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(host.displayName)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.headline)
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
-                Text(subtitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 5) {
+                    Text(host.endpointDescription)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if host.hasAwayAddress {
+                        Image(systemName: "globe")
+                            .imageScale(.small)
+                            .accessibilityLabel("Reachable away from home")
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                Text(lastUsed)
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
                     .lineLimit(1)
             }
-            .padding(.horizontal, 2)
+            .padding(.horizontal, 4)
+            .padding(.bottom, 4)
         }
-        .contentShape(Rectangle())
+        .padding(8)
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .shadow(color: .black.opacity(0.06), radius: 10, y: 4)
+        .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 
-    private var subtitle: String {
-        if let date = host.lastConnected {
-            return "\(host.endpointDescription) · \(date.formatted(.relative(presentation: .named)))"
-        }
-        return host.endpointDescription
+    private var lastUsed: String {
+        guard let date = host.lastConnected else { return "Never connected" }
+        return "Used " + date.formatted(.relative(presentation: .named))
     }
 }
