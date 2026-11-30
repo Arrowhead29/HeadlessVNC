@@ -163,6 +163,7 @@ final class NWByteStream: ByteStream {
         let startLock = NSLock()
         var signaled = false
         var startError: Error?
+        var waitingError: NWError?
 
         func signal(_ error: Error?) {
             startLock.lock()
@@ -173,16 +174,24 @@ final class NWByteStream: ByteStream {
             ready.signal()
         }
 
-        connection.stateUpdateHandler = { [weak self] state in
+        let connection = self.connection
+        connection.stateUpdateHandler = { [weak self, weak connection] state in
             switch state {
             case .ready:
                 signal(nil)
                 self?.scheduleReceive()
             case .waiting(let error):
-                // Initial connect problems (refused, unreachable) surface as .waiting.
-                signal(RFBError.connectionFailed(Self.describe(error)))
+                // A refusal is final. Anything else ("network is down" right after Wi-Fi turns
+                // off, no route yet…) can clear up on its own, so keep waiting until the timeout.
+                if case .posix(.ECONNREFUSED) = error {
+                    signal(RFBError.connectionFailed(Self.describe(error, path: connection?.currentPath)))
+                } else {
+                    startLock.lock()
+                    waitingError = error
+                    startLock.unlock()
+                }
             case .failed(let error):
-                signal(RFBError.connectionFailed(Self.describe(error)))
+                signal(RFBError.connectionFailed(Self.describe(error, path: connection?.currentPath)))
                 self?.markClosed(error)
             case .cancelled:
                 signal(RFBError.connectionClosed)
@@ -194,7 +203,15 @@ final class NWByteStream: ByteStream {
         connection.start(queue: queue)
 
         if ready.wait(timeout: .now() + timeout) == .timedOut {
+            startLock.lock()
+            signaled = true
+            let waiting = waitingError
+            startLock.unlock()
+            let path = connection.currentPath
             connection.cancel()
+            if let waiting {
+                throw RFBError.connectionFailed(Self.describe(waiting, path: path))
+            }
             throw RFBError.timeout
         }
         startLock.lock()
@@ -206,13 +223,26 @@ final class NWByteStream: ByteStream {
         }
     }
 
-    private static func describe(_ error: NWError) -> String {
+    private static func describe(_ error: NWError, path: NWPath?) -> String {
+        if let path, path.status != .satisfied {
+            switch path.unsatisfiedReason {
+            case .cellularDenied:
+                return "Ichabod isn't allowed to use cellular data. Turn on Cellular Data for Ichabod in the Settings app."
+            case .wifiDenied:
+                return "Ichabod isn't allowed to use Wi-Fi. Turn on Wireless Data for Ichabod in the Settings app."
+            case .localNetworkDenied:
+                return "Ichabod doesn't have Local Network access. Turn it on for Ichabod in the Settings app."
+            default:
+                break
+            }
+        }
         switch error {
         case .posix(let code):
             switch code {
             case .ECONNREFUSED: return "connection refused. Is the VNC server running on that port?"
             case .EHOSTUNREACH, .ENETUNREACH: return "the computer is unreachable."
             case .ETIMEDOUT: return "the connection timed out."
+            case .ENETDOWN: return "no internet connection is available to Ichabod."
             default: return error.localizedDescription
             }
         case .dns:
@@ -220,6 +250,27 @@ final class NWByteStream: ByteStream {
         default:
             return error.localizedDescription
         }
+    }
+
+    /// Whether the phone is currently on Wi-Fi or wired networking (so a home/LAN address can work).
+    static func isOnLocalNetwork(timeout: TimeInterval = 0.5) -> Bool {
+        let monitor = NWPathMonitor()
+        let lock = NSLock()
+        var result: Bool?
+        let done = DispatchSemaphore(value: 0)
+        monitor.pathUpdateHandler = { path in
+            lock.lock()
+            defer { lock.unlock() }
+            guard result == nil else { return }
+            result = path.status == .satisfied && (path.usesInterfaceType(.wifi) || path.usesInterfaceType(.wiredEthernet))
+            done.signal()
+        }
+        monitor.start(queue: DispatchQueue(label: "ichabod.path"))
+        _ = done.wait(timeout: .now() + timeout)
+        monitor.cancel()
+        lock.lock()
+        defer { lock.unlock() }
+        return result ?? true
     }
 
     private func scheduleReceive() {

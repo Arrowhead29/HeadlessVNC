@@ -64,20 +64,32 @@ final class RFBClient {
             self.makeStream = makeStream
         } else {
             self.makeStream = { cfg in
-                // With an away address, give the home address a short head start, then fall back.
-                let attempts = [(cfg.host, cfg.port, cfg.alternates.isEmpty ? 12.0 : 3.0)]
-                    + cfg.alternates.map { ($0.host, $0.port, 12.0) }
-                var lastError: Error = RFBError.timeout
-                for (host, port, timeout) in attempts {
-                    let s = NWByteStream(host: host, port: port)
+                guard !cfg.alternates.isEmpty else {
+                    let s = NWByteStream(host: cfg.host, port: cfg.port)
+                    try s.open(timeout: 12)
+                    return s
+                }
+                // Home address and away address. Off Wi-Fi the home address can't work,
+                // so go straight to the away address; on Wi-Fi give home a short head start.
+                let home = (label: "Home", host: cfg.host, port: cfg.port)
+                let away = cfg.alternates.map { (label: "Away", host: $0.host, port: $0.port) }
+                let onLAN = NWByteStream.isOnLocalNetwork()
+                let attempts = onLAN
+                    ? [(home, 3.0)] + away.map { ($0, 12.0) }
+                    : away.map { ($0, 12.0) } + [(home, 3.0)]
+                var failures: [String] = []
+                for (target, timeout) in attempts {
+                    let s = NWByteStream(host: target.host, port: target.port)
                     do {
                         try s.open(timeout: timeout)
                         return s
                     } catch {
-                        lastError = error
+                        var reason = error.localizedDescription
+                        if reason.hasPrefix("Couldn't connect: ") { reason.removeFirst("Couldn't connect: ".count) }
+                        failures.append("\(target.label) (\(target.host):\(target.port)): \(reason)")
                     }
                 }
-                throw lastError
+                throw RFBError.connectionFailed("\n" + failures.joined(separator: "\n"))
             }
         }
     }
