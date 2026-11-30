@@ -1,0 +1,21 @@
+name: SDK probe (temporary)
+on: workflow_dispatch
+jobs:
+  probe:
+    runs-on: xcode-27
+    steps:
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: Duo API surface
+        run: |
+          xcodebuild -version
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path); echo "SDK=$SDK"
+          for fw in SwiftUI SwiftUICore UIKit; do
+            for f in $(find "$SDK/System/Library/Frameworks/$fw.framework" -name "arm64e-apple-ios.swiftinterface" 2>/dev/null); do
+              echo "===== $f"
+              grep -n -i -E "hinge|ReservedRegion|reservedRegion|sceneAccessor|ArrangementView|arrangementViewStyle|toolbarVerticalEdge|verticalBarEdge" "$f" | cut -c1-400 | head -150
+            done
+          done
+          echo "===== UIKit headers"
+          grep -rn -i -E "hinge|ReservedRegion" "$SDK/System/Library/Frameworks/UIKit.framework/Headers" | cut -c1-300 | head -120
