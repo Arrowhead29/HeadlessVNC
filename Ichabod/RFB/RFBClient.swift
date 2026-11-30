@@ -271,11 +271,16 @@ final class RFBClient {
             send(Self.be32(UInt32(bitPattern: vncAuth.code)))
             try vncAuthenticate(r)
             try readSecurityResult(r, minor: minor)
+        } else if auths.contains(where: { $0.name.hasPrefix("SRP") }) {
+            throw RFBError.serverRefused(
+                "This PC runs TightVNC 4 and only allows its new SRP sign-in, which Ichabod doesn't support yet. "
+                + "Install TightVNC 2.8 on the PC instead, or turn on traditional VNC authentication in TightVNC 4 "
+                + "and set a password of 8 characters or fewer.")
         } else {
             let list = auths.map(\.description).joined(separator: ", ")
             throw RFBError.serverRefused(
                 "The TightVNC server only offered sign-in methods Ichabod doesn't support [\(list)]. "
-                + "In TightVNC Server's settings, turn on \"Require VNC authentication\" and set a primary password.")
+                + "Set a VNC password in the server's settings.")
         }
     }
 
