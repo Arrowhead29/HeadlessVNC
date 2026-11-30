@@ -221,18 +221,38 @@ final class RFBClient {
         send(DES.vncResponse(challenge: challenge, password: password))
     }
 
+    /// One entry from a TightVNC capability list: 32-bit code, 4-char vendor, 8-char name.
+    private struct TightCapability {
+        let code: Int32
+        let vendor: String
+        let name: String
+        var description: String { "\(code) \(vendor)\(name)" }
+    }
+
+    private func readTightCapabilities(_ r: RFBReader, count: Int) throws -> [TightCapability] {
+        guard count <= 64 else { throw RFBError.protocolError("too many Tight capabilities (\(count))") }
+        var caps: [TightCapability] = []
+        for _ in 0..<count {
+            let code = try r.s32()
+            let raw = try r.bytes(12)
+            let text = String(raw.map { (0x20...0x7E).contains($0) ? Character(Unicode.Scalar($0)) : "?" })
+            caps.append(TightCapability(code: code, vendor: String(text.prefix(4)), name: String(text.suffix(8))))
+        }
+        return caps
+    }
+
     /// TightVNC's security type 16: tunnel + auth capability negotiation.
+    /// Auth types are matched by signature first (as other clients do), then by the standard
+    /// codes, and we always answer with the code the server itself advertised.
     private func tightSecurity(_ r: RFBReader, minor: Int) throws {
         let tunnelCount = Int(try r.u32())
         if tunnelCount > 0 {
-            guard tunnelCount <= 64 else { throw RFBError.protocolError("too many Tight tunnels") }
-            var codes: [Int32] = []
-            for _ in 0..<tunnelCount {
-                codes.append(try r.s32())
-                try r.skip(12) // vendor + name signature
+            let tunnels = try readTightCapabilities(r, count: tunnelCount)
+            guard let none = tunnels.first(where: { $0.name == "NOTUNNEL" || $0.code == 0 }) else {
+                let list = tunnels.map(\.description).joined(separator: ", ")
+                throw RFBError.protocolError("the server requires a TightVNC tunnel Ichabod doesn't support [\(list)]")
             }
-            guard codes.contains(0) else { throw RFBError.protocolError("server requires a Tight tunnel") }
-            send(Self.be32(0)) // NOTUNNEL
+            send(Self.be32(UInt32(bitPattern: none.code)))
         }
 
         let authCount = Int(try r.u32())
@@ -240,21 +260,22 @@ final class RFBClient {
             if minor >= 8 { try readSecurityResult(r, minor: minor) }
             return
         }
-        guard authCount <= 64 else { throw RFBError.protocolError("too many Tight auth types") }
-        var codes: [Int32] = []
-        for _ in 0..<authCount {
-            codes.append(try r.s32())
-            try r.skip(12)
-        }
-        if codes.contains(1) {
-            send(Self.be32(1))
+        let auths = try readTightCapabilities(r, count: authCount)
+        let noAuth = auths.first { $0.name == "NOAUTH__" } ?? auths.first { $0.code == 1 }
+        let vncAuth = auths.first { $0.name == "VNCAUTH_" } ?? auths.first { $0.code == 2 }
+
+        if let noAuth {
+            send(Self.be32(UInt32(bitPattern: noAuth.code)))
             if minor >= 8 { try readSecurityResult(r, minor: minor) }
-        } else if codes.contains(2) {
-            send(Self.be32(2))
+        } else if let vncAuth {
+            send(Self.be32(UInt32(bitPattern: vncAuth.code)))
             try vncAuthenticate(r)
             try readSecurityResult(r, minor: minor)
         } else {
-            throw RFBError.noSupportedSecurity([16])
+            let list = auths.map(\.description).joined(separator: ", ")
+            throw RFBError.serverRefused(
+                "The TightVNC server only offered sign-in methods Ichabod doesn't support [\(list)]. "
+                + "In TightVNC Server's settings, turn on \"Require VNC authentication\" and set a primary password.")
         }
     }
 

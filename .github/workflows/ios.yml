@@ -19,10 +19,10 @@ concurrency:
 jobs:
   build:
     name: Compile (unsigned)
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - uses: maxim-lobanov/setup-xcode@v1
         with:
@@ -55,7 +55,7 @@ jobs:
           cp -R build/DerivedData/Build/Products/Release-iphoneos/Ichabod.app build/Payload/
           cd build && zip -qr Ichabod-unsigned.ipa Payload
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: Ichabod-unsigned-ipa
           path: build/Ichabod-unsigned.ipa
@@ -65,14 +65,14 @@ jobs:
     name: Sign & upload to TestFlight
     needs: build
     if: github.event_name == 'workflow_dispatch' && inputs.testflight
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     env:
       BUNDLE_ID: app.ichabod.ios
       APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
       CERTIFICATE_PRIVATE_KEY: ${{ secrets.CERTIFICATE_PRIVATE_KEY }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - uses: maxim-lobanov/setup-xcode@v1
         with:
