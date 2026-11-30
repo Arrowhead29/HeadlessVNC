@@ -1,0 +1,119 @@
+name: iOS
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "Tools/**"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      testflight:
+        description: "Sign and upload this build to TestFlight"
+        type: boolean
+        default: true
+
+concurrency:
+  group: ios-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+
+jobs:
+  build:
+    name: Compile (unsigned)
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild -version
+          xcodebuild build \
+            -project Deskport.xcodeproj \
+            -scheme Deskport \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            2>&1 | tee build.log
+
+      - name: Compiler errors
+        if: failure()
+        run: |
+          echo "### Compiler errors" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          grep -E "error:" build.log | sort -u | head -150 | tee -a "$GITHUB_STEP_SUMMARY" || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Package unsigned IPA (for sideloading)
+        run: |
+          mkdir -p build/Payload
+          cp -R build/DerivedData/Build/Products/Release-iphoneos/Deskport.app build/Payload/
+          cd build && zip -qr Deskport-unsigned.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Deskport-unsigned-ipa
+          path: build/Deskport-unsigned.ipa
+          retention-days: 14
+
+  testflight:
+    name: Sign & upload to TestFlight
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.testflight
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      BUNDLE_ID: com.arrowhead.deskport
+      APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+      APP_STORE_CONNECT_KEY_IDENTIFIER: ${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}
+      APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+      CERTIFICATE_PRIVATE_KEY: ${{ secrets.CERTIFICATE_PRIVATE_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Check secrets
+        run: |
+          missing=0
+          for v in APP_STORE_CONNECT_ISSUER_ID APP_STORE_CONNECT_KEY_IDENTIFIER APP_STORE_CONNECT_PRIVATE_KEY CERTIFICATE_PRIVATE_KEY; do
+            if [ -z "${!v}" ]; then echo "::error::Missing repository secret $v (see README, 'TestFlight setup')"; missing=1; fi
+          done
+          exit $missing
+
+      - name: Install Codemagic CLI tools
+        run: pipx install codemagic-cli-tools
+
+      # Reuses one Apple Distribution certificate across runs: the certificate is matched to
+      # CERTIFICATE_PRIVATE_KEY, so it's only created the first time.
+      - name: Fetch signing certificate and profile
+        run: |
+          keychain initialize
+          app-store-connect fetch-signing-files "$BUNDLE_ID" --type IOS_APP_STORE --create
+          keychain add-certificates
+          xcode-project use-profiles
+
+      - name: Set build number
+        run: |
+          sed -i '' "s/CURRENT_PROJECT_VERSION = 1;/CURRENT_PROJECT_VERSION = ${{ github.run_number }};/g" \
+            Deskport.xcodeproj/project.pbxproj
+
+      - name: Build signed IPA
+        run: xcode-project build-ipa --project Deskport.xcodeproj --scheme Deskport
+
+      - name: Upload to TestFlight
+        run: |
+          IPA=$(find build/ios/ipa -name "*.ipa" | head -1)
+          echo "Uploading $IPA"
+          app-store-connect publish --path "$IPA"
+
+      - name: Reset keychain
+        if: always()
+        run: keychain use-login || true

@@ -1,0 +1,315 @@
+import Foundation
+import Network
+
+// MARK: - Errors
+
+enum RFBError: LocalizedError, Equatable {
+    case connectionClosed
+    case connectionFailed(String)
+    case timeout
+    case notVNCServer
+    case unsupportedVersion(String)
+    case serverRefused(String)
+    case noSupportedSecurity([UInt8])
+    case passwordRequired
+    case authFailed(String)
+    case protocolError(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .connectionClosed:
+            return "The computer closed the connection."
+        case .connectionFailed(let reason):
+            return "Couldn't connect: \(reason)"
+        case .timeout:
+            return "The connection timed out. Check the address and that the VNC server is running."
+        case .notVNCServer:
+            return "That address answered, but it isn't a VNC server."
+        case .unsupportedVersion(let v):
+            return "Unsupported VNC protocol version (\(v.trimmingCharacters(in: .whitespacesAndNewlines)))."
+        case .serverRefused(let reason):
+            return reason.isEmpty ? "The server refused the connection." : reason
+        case .noSupportedSecurity(let types):
+            let list = types.map(String.init).joined(separator: ", ")
+            return "The server only offers security types Deskport doesn't support (\(list)). "
+                + "Set the server to use plain VNC password authentication with encryption off or \"prefer off\"."
+        case .passwordRequired:
+            return "This computer requires a password."
+        case .authFailed(let reason):
+            return reason.isEmpty ? "Authentication failed. Check the password." : reason
+        case .protocolError(let detail):
+            return "Protocol error: \(detail)"
+        }
+    }
+}
+
+// MARK: - Stream abstraction
+
+/// A blocking byte source used by the protocol thread, plus a non-blocking sender.
+protocol ByteStream: AnyObject {
+    /// Blocks until exactly `count` bytes have been copied into `buffer`, or throws.
+    func readFully(_ buffer: UnsafeMutableRawPointer, count: Int) throws
+    /// Queues bytes for sending. Thread-safe and non-blocking.
+    func send(_ bytes: [UInt8])
+    /// Closes the stream; any blocked reader wakes and throws.
+    func close()
+}
+
+/// Big-endian reader helpers on top of a ByteStream.
+final class RFBReader {
+    let stream: ByteStream
+    private var scratch = [UInt8](repeating: 0, count: 4096)
+
+    init(stream: ByteStream) {
+        self.stream = stream
+    }
+
+    func u8() throws -> UInt8 {
+        var v: UInt8 = 0
+        try withUnsafeMutableBytes(of: &v) { try stream.readFully($0.baseAddress!, count: 1) }
+        return v
+    }
+
+    func u16() throws -> UInt16 {
+        var v: UInt16 = 0
+        try withUnsafeMutableBytes(of: &v) { try stream.readFully($0.baseAddress!, count: 2) }
+        return UInt16(bigEndian: v)
+    }
+
+    func u32() throws -> UInt32 {
+        var v: UInt32 = 0
+        try withUnsafeMutableBytes(of: &v) { try stream.readFully($0.baseAddress!, count: 4) }
+        return UInt32(bigEndian: v)
+    }
+
+    func s32() throws -> Int32 {
+        Int32(bitPattern: try u32())
+    }
+
+    /// One 32-bit pixel in our negotiated little-endian format.
+    func pixel() throws -> UInt32 {
+        var v: UInt32 = 0
+        try withUnsafeMutableBytes(of: &v) { try stream.readFully($0.baseAddress!, count: 4) }
+        return UInt32(littleEndian: v)
+    }
+
+    func bytes(_ count: Int) throws -> [UInt8] {
+        guard count > 0 else { return [] }
+        var out = [UInt8](repeating: 0, count: count)
+        try out.withUnsafeMutableBytes { try stream.readFully($0.baseAddress!, count: count) }
+        return out
+    }
+
+    func read(into pointer: UnsafeMutableRawPointer, count: Int) throws {
+        guard count > 0 else { return }
+        try stream.readFully(pointer, count: count)
+    }
+
+    func skip(_ count: Int) throws {
+        var remaining = count
+        while remaining > 0 {
+            let n = min(remaining, scratch.count)
+            try scratch.withUnsafeMutableBytes { try stream.readFully($0.baseAddress!, count: n) }
+            remaining -= n
+        }
+    }
+
+    /// Tight "compact length": 1–3 bytes, 7 bits each, little-endian groups.
+    func compactLength() throws -> Int {
+        var b = try u8()
+        var length = Int(b & 0x7F)
+        if b & 0x80 != 0 {
+            b = try u8()
+            length |= Int(b & 0x7F) << 7
+            if b & 0x80 != 0 {
+                b = try u8()
+                length |= Int(b) << 14
+            }
+        }
+        return length
+    }
+}
+
+// MARK: - Network.framework implementation
+
+/// TCP stream backed by NWConnection. Received data is buffered and handed to the
+/// protocol thread through blocking reads, with simple back-pressure.
+final class NWByteStream: ByteStream {
+    private let connection: NWConnection
+    private let queue = DispatchQueue(label: "deskport.network", qos: .userInteractive)
+    private let cond = NSCondition()
+    private var buffer = [UInt8]()
+    private var readIndex = 0
+    private var closed = false
+    private var failure: Error?
+    private var receiving = false
+    private let highWater = 8 << 20
+
+    init(host: String, port: UInt16) {
+        let tcp = NWProtocolTCP.Options()
+        tcp.noDelay = true
+        tcp.enableKeepalive = true
+        tcp.keepaliveIdle = 20
+        tcp.connectionTimeout = 10
+        let params = NWParameters(tls: nil, tcp: tcp)
+        params.serviceClass = .interactiveVideo
+        let nwPort = NWEndpoint.Port(rawValue: port) ?? 5900
+        connection = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: params)
+    }
+
+    /// Blocks the calling (protocol) thread until the connection is ready or fails.
+    func open(timeout: TimeInterval) throws {
+        let ready = DispatchSemaphore(value: 0)
+        let startLock = NSLock()
+        var signaled = false
+        var startError: Error?
+
+        func signal(_ error: Error?) {
+            startLock.lock()
+            defer { startLock.unlock() }
+            guard !signaled else { return }
+            signaled = true
+            startError = error
+            ready.signal()
+        }
+
+        connection.stateUpdateHandler = { [weak self] state in
+            switch state {
+            case .ready:
+                signal(nil)
+                self?.scheduleReceive()
+            case .waiting(let error):
+                // Initial connect problems (refused, unreachable) surface as .waiting.
+                signal(RFBError.connectionFailed(Self.describe(error)))
+            case .failed(let error):
+                signal(RFBError.connectionFailed(Self.describe(error)))
+                self?.markClosed(error)
+            case .cancelled:
+                signal(RFBError.connectionClosed)
+                self?.markClosed(nil)
+            default:
+                break
+            }
+        }
+        connection.start(queue: queue)
+
+        if ready.wait(timeout: .now() + timeout) == .timedOut {
+            connection.cancel()
+            throw RFBError.timeout
+        }
+        startLock.lock()
+        let err = startError
+        startLock.unlock()
+        if let err {
+            connection.cancel()
+            throw err
+        }
+    }
+
+    private static func describe(_ error: NWError) -> String {
+        switch error {
+        case .posix(let code):
+            switch code {
+            case .ECONNREFUSED: return "connection refused. Is the VNC server running on that port?"
+            case .EHOSTUNREACH, .ENETUNREACH: return "the computer is unreachable."
+            case .ETIMEDOUT: return "the connection timed out."
+            default: return error.localizedDescription
+            }
+        case .dns:
+            return "couldn't find that host name."
+        default:
+            return error.localizedDescription
+        }
+    }
+
+    private func scheduleReceive() {
+        cond.lock()
+        if receiving || closed || (buffer.count - readIndex) >= highWater {
+            cond.unlock()
+            return
+        }
+        receiving = true
+        cond.unlock()
+
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 256 * 1024) { [weak self] data, _, isComplete, error in
+            guard let self else { return }
+            self.cond.lock()
+            self.receiving = false
+            if let data, !data.isEmpty {
+                if self.readIndex > 0 && self.readIndex >= self.buffer.count / 2 {
+                    self.buffer.removeFirst(self.readIndex)
+                    self.readIndex = 0
+                }
+                self.buffer.append(contentsOf: data)
+            }
+            if let error {
+                self.closed = true
+                self.failure = error
+            } else if isComplete {
+                self.closed = true
+            }
+            let stillOpen = !self.closed
+            self.cond.broadcast()
+            self.cond.unlock()
+            if stillOpen { self.scheduleReceive() }
+        }
+    }
+
+    private func markClosed(_ error: Error?) {
+        cond.lock()
+        if !closed {
+            closed = true
+            failure = error
+        }
+        cond.broadcast()
+        cond.unlock()
+    }
+
+    func readFully(_ dst: UnsafeMutableRawPointer, count: Int) throws {
+        var copied = 0
+        while copied < count {
+            cond.lock()
+            while buffer.count - readIndex == 0 && !closed && receiving {
+                cond.wait()
+            }
+            let available = buffer.count - readIndex
+            if available == 0 {
+                if closed {
+                    let f = failure
+                    cond.unlock()
+                    if let f { throw RFBError.connectionFailed(f.localizedDescription) }
+                    throw RFBError.connectionClosed
+                }
+                // Receiving was paused (back-pressure) — restart it and wait again.
+                cond.unlock()
+                scheduleReceive()
+                continue
+            }
+            let n = min(available, count - copied)
+            let start = readIndex
+            buffer.withUnsafeBytes { src in
+                (dst + copied).copyMemory(from: src.baseAddress! + start, byteCount: n)
+            }
+            readIndex += n
+            copied += n
+            if readIndex == buffer.count {
+                buffer.removeAll(keepingCapacity: true)
+                readIndex = 0
+            }
+            let shouldResume = !receiving && !closed && (buffer.count - readIndex) < highWater
+            cond.unlock()
+            if shouldResume { scheduleReceive() }
+        }
+    }
+
+    func send(_ bytes: [UInt8]) {
+        connection.send(content: Data(bytes), completion: .contentProcessed { [weak self] error in
+            if let error { self?.markClosed(error) }
+        })
+    }
+
+    func close() {
+        connection.cancel()
+        markClosed(nil)
+    }
+}

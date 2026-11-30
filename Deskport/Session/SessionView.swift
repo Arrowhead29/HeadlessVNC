@@ -1,0 +1,234 @@
+import SwiftUI
+
+struct SessionView: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
+    @State var model: SessionModel
+    @State private var passwordInput = ""
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            Color.black.ignoresSafeArea()
+
+            RemoteScreenRepresentable(model: model)
+                .ignoresSafeArea()
+
+            if model.phase == .connected {
+                SessionToolbar(model: model, onDisconnect: close)
+                    .padding(.top, 4)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+
+            statusOverlay
+        }
+        .animation(.snappy, value: model.phase)
+        .statusBarHidden()
+        .persistentSystemOverlays(.hidden)
+        .defersSystemGestures(on: .all)
+        .preferredColorScheme(.dark)
+        .onAppear {
+            UIApplication.shared.isIdleTimerDisabled = true
+            model.connect()
+        }
+        .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = false
+            model.disconnect()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            switch phase {
+            case .background: model.pause()
+            case .active: model.resumeIfPaused()
+            default: break
+            }
+        }
+        .alert(passwordTitle, isPresented: passwordPromptShown) {
+            SecureField("Password", text: $passwordInput)
+            Button("Connect") {
+                let pw = passwordInput
+                passwordInput = ""
+                model.submitPassword(pw)
+            }
+            Button("Cancel", role: .cancel) { close() }
+        } message: {
+            Text(passwordMessage)
+        }
+    }
+
+    private func close() {
+        model.disconnect()
+        dismiss()
+    }
+
+    // MARK: Password prompt
+
+    private var passwordPromptShown: Binding<Bool> {
+        Binding(
+            get: { if case .needsPassword = model.phase { return true } else { return false } },
+            set: { _ in }
+        )
+    }
+
+    private var passwordTitle: String {
+        "Password for \(model.host.displayName)"
+    }
+
+    private var passwordMessage: String {
+        if case .needsPassword(let message?) = model.phase { return message }
+        return "Enter the VNC password set in the server on that computer."
+    }
+
+    // MARK: Status overlay
+
+    @ViewBuilder
+    private var statusOverlay: some View {
+        switch model.phase {
+        case .connecting(let text):
+            VStack(spacing: 16) {
+                ProgressView().controlSize(.large).tint(.white)
+                Text(text).font(.headline).foregroundStyle(.white)
+                Text(model.host.endpointDescription).font(.subheadline).foregroundStyle(.white.opacity(0.6))
+                Button("Cancel", action: close)
+                    .buttonStyle(.bordered)
+                    .tint(.white)
+                    .padding(.top, 8)
+            }
+            .padding(28)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+        case .failed(let message):
+            VStack(spacing: 14) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 36))
+                    .foregroundStyle(.yellow)
+                Text("Couldn't stay connected").font(.headline)
+                Text(message)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                HStack(spacing: 12) {
+                    Button("Close", action: close).buttonStyle(.bordered)
+                    Button("Reconnect") { model.connect() }.buttonStyle(.borderedProminent)
+                }
+                .padding(.top, 6)
+            }
+            .padding(28)
+            .frame(maxWidth: 360)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+        case .paused:
+            ProgressView().tint(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
+
+        case .connected, .needsPassword:
+            EmptyView()
+        }
+    }
+}
+
+// MARK: - UIKit bridge
+
+struct RemoteScreenRepresentable: UIViewRepresentable {
+    let model: SessionModel
+
+    func makeUIView(context: Context) -> SessionCanvasView {
+        let canvas = SessionCanvasView(session: model)
+        model.attach(canvas: canvas)
+        return canvas
+    }
+
+    func updateUIView(_ canvas: SessionCanvasView, context: Context) {
+        canvas.input.mode = model.inputMode
+        canvas.setKeyboardVisible(model.keyboardVisible)
+    }
+}
+
+// MARK: - Toolbar
+
+struct SessionToolbar: View {
+    @Bindable var model: SessionModel
+    var onDisconnect: () -> Void
+
+    var body: some View {
+        HStack(spacing: 2) {
+            if model.toolbarCollapsed {
+                Button {
+                    withAnimation(.snappy) { model.toolbarCollapsed = false }
+                } label: {
+                    Image(systemName: "chevron.compact.down")
+                        .font(.system(size: 18, weight: .semibold))
+                        .frame(width: 64, height: 26)
+                }
+            } else {
+                barButton("xmark", label: "Disconnect", action: onDisconnect)
+                divider
+                barButton(model.keyboardVisible ? "keyboard.chevron.compact.down" : "keyboard", label: "Keyboard") {
+                    model.keyboardVisible.toggle()
+                }
+                Menu {
+                    Picker("Input mode", selection: $model.inputMode) {
+                        ForEach(InputMode.allCases) { mode in
+                            Label(mode.title, systemImage: mode.symbol).tag(mode)
+                        }
+                    }
+                } label: {
+                    icon(model.inputMode.symbol)
+                }
+                .accessibilityLabel("Input mode")
+                Menu {
+                    Button("Ctrl + Alt + Del") { model.sendCombo([KeySym.controlL, KeySym.altL, KeySym.delete]) }
+                    Button("Task Manager  (Ctrl+Shift+Esc)") { model.sendCombo([KeySym.controlL, KeySym.shiftL, KeySym.escape]) }
+                    Button("Start Menu  (Win)") { model.tapKey(KeySym.superL) }
+                    Button("Run  (Win+R)") { model.sendCombo([KeySym.superL, UInt32(UInt8(ascii: "r"))]) }
+                    Button("Show Desktop  (Win+D)") { model.sendCombo([KeySym.superL, UInt32(UInt8(ascii: "d"))]) }
+                    Button("Switch Apps  (Alt+Tab)") { model.sendCombo([KeySym.altL, KeySym.tab]) }
+                    Button("Close Window  (Alt+F4)") { model.sendCombo([KeySym.altL, KeySym.function(4)]) }
+                    Button("Print Screen") { model.tapKey(KeySym.printScreen) }
+                } label: {
+                    icon("command")
+                }
+                .accessibilityLabel("Special keys")
+                Menu {
+                    Button("Send iPhone Clipboard to PC", systemImage: "arrow.up.doc.on.clipboard") {
+                        model.sendClipboardToRemote()
+                    }
+                    Button("Type Clipboard as Keystrokes", systemImage: "keyboard.badge.ellipsis") {
+                        model.typeClipboard()
+                    }
+                } label: {
+                    icon("doc.on.clipboard")
+                }
+                .accessibilityLabel("Clipboard")
+                barButton("arrow.up.left.and.arrow.down.right", label: "Fit to screen") {
+                    model.fitToScreen()
+                }
+                divider
+                barButton("chevron.compact.up", label: "Hide toolbar") {
+                    withAnimation(.snappy) { model.toolbarCollapsed = true }
+                }
+            }
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 4)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(.white.opacity(0.12)))
+        .foregroundStyle(.white)
+        .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
+    }
+
+    private var divider: some View {
+        Rectangle().fill(.white.opacity(0.2)).frame(width: 1, height: 20).padding(.horizontal, 2)
+    }
+
+    private func icon(_ name: String) -> some View {
+        Image(systemName: name)
+            .font(.system(size: 16, weight: .medium))
+            .frame(width: 40, height: 34)
+            .contentShape(Rectangle())
+    }
+
+    private func barButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { icon(symbol) }
+            .accessibilityLabel(label)
+    }
+}

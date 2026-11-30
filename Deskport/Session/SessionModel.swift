@@ -1,0 +1,347 @@
+import Foundation
+import Observation
+import UIKit
+
+/// Owns one remote session: the RFB client, connection state, and all input sent to the computer.
+@Observable
+final class SessionModel: Identifiable {
+    enum Phase: Equatable {
+        case connecting(String)
+        case connected
+        case needsPassword(message: String?)
+        case failed(String)
+        case paused
+    }
+
+    let id = UUID()
+    let host: Host
+    var phase: Phase = .connecting("Connecting…")
+    var desktopName = ""
+    var inputMode: InputMode
+    var keyboardVisible = false
+    var toolbarCollapsed = false
+
+    @ObservationIgnored private(set) var client: RFBClient?
+    @ObservationIgnored weak var canvas: SessionCanvasView?
+    @ObservationIgnored private var password: String?
+    private let persist: Bool
+    @ObservationIgnored private var hasConnectedOnce = false
+    private let onConnected: (() -> Void)?
+    private let onSnapshot: ((CGImage) -> Void)?
+
+    // Pointer state, in framebuffer pixels.
+    @ObservationIgnored private(set) var pointer = CGPoint.zero
+    @ObservationIgnored private var buttons: UInt8 = 0
+    @ObservationIgnored private var lastServerClipboard: String?
+    @ObservationIgnored private var redrawPending = false
+    private let redrawLock = NSLock()
+
+    init(host: Host, persist: Bool, onConnected: (() -> Void)? = nil, onSnapshot: ((CGImage) -> Void)? = nil) {
+        self.host = host
+        self.persist = persist
+        self.inputMode = host.inputMode
+        self.onConnected = onConnected
+        self.onSnapshot = onSnapshot
+        self.password = persist ? Keychain.password(for: host.id) : nil
+    }
+
+    var screen: RemoteScreenView? { canvas?.screen }
+
+    // MARK: Connection
+
+    func attach(canvas: SessionCanvasView) {
+        self.canvas = canvas
+        if let client { canvas.screen.attach(framebuffer: client.framebuffer) }
+    }
+
+    func connect() {
+        client?.delegate = nil
+        client?.stop()
+        phase = .connecting("Connecting to \(host.displayName)…")
+        let config = RFBClient.Config(
+            host: host.address,
+            port: UInt16(clamping: host.port),
+            password: password,
+            quality: host.quality
+        )
+        let c = RFBClient(config: config)
+        c.delegate = self
+        client = c
+        screen?.attach(framebuffer: c.framebuffer)
+        c.start()
+    }
+
+    func disconnect() {
+        takeSnapshot()
+        releaseAllInput()
+        client?.delegate = nil
+        client?.stop()
+        client = nil
+    }
+
+    func submitPassword(_ value: String) {
+        password = value
+        connect()
+    }
+
+    /// App went to the background: iOS will suspend us soon, so close cleanly.
+    func pause() {
+        guard phase == .connected else { return }
+        disconnect()
+        phase = .paused
+    }
+
+    func resumeIfPaused() {
+        if phase == .paused { connect() }
+    }
+
+    func fitToScreen() {
+        screen?.resetZoom()
+    }
+
+    private func takeSnapshot() {
+        guard hasConnectedOnce, phase == .connected, let fb = client?.framebuffer,
+              let image = fb.snapshot(maxWidth: 640) else { return }
+        onSnapshot?(image)
+    }
+
+    // MARK: Pointer
+
+    func movePointer(to p: CGPoint) {
+        guard let fb = client?.framebuffer, fb.width > 0 else { return }
+        pointer = CGPoint(x: min(max(0, p.x), CGFloat(fb.width - 1)),
+                          y: min(max(0, p.y), CGFloat(fb.height - 1)))
+        screen?.cursorPosition = pointer
+        sendPointer()
+    }
+
+    func setButton(_ button: UInt8, down: Bool) {
+        if down { buttons |= button } else { buttons &= ~button }
+        sendPointer()
+    }
+
+    func click(_ button: UInt8) {
+        setButton(button, down: true)
+        setButton(button, down: false)
+    }
+
+    /// Positive dy scrolls down, positive dx scrolls right (one wheel notch per unit).
+    func scroll(dx: Int, dy: Int) {
+        let vertical = dy > 0 ? RFBClient.Button.wheelDown : RFBClient.Button.wheelUp
+        for _ in 0..<min(abs(dy), 20) {
+            client?.sendPointer(x: Int(pointer.x), y: Int(pointer.y), buttons: buttons | vertical)
+            client?.sendPointer(x: Int(pointer.x), y: Int(pointer.y), buttons: buttons)
+        }
+        let horizontal = dx > 0 ? RFBClient.Button.wheelRight : RFBClient.Button.wheelLeft
+        for _ in 0..<min(abs(dx), 20) {
+            client?.sendPointer(x: Int(pointer.x), y: Int(pointer.y), buttons: buttons | horizontal)
+            client?.sendPointer(x: Int(pointer.x), y: Int(pointer.y), buttons: buttons)
+        }
+    }
+
+    private func sendPointer() {
+        client?.sendPointer(x: Int(pointer.x), y: Int(pointer.y), buttons: buttons)
+    }
+
+    // MARK: Keyboard
+
+    func key(_ keysym: UInt32, down: Bool) {
+        client?.sendKey(keysym, down: down)
+    }
+
+    /// Press and release a key, holding `modifiers` around it.
+    func tapKey(_ keysym: UInt32, modifiers: [UInt32] = []) {
+        for m in modifiers { key(m, down: true) }
+        key(keysym, down: true)
+        key(keysym, down: false)
+        for m in modifiers.reversed() { key(m, down: false) }
+    }
+
+    /// Press keys in order, release in reverse (e.g. Ctrl+Alt+Del).
+    func sendCombo(_ keys: [UInt32]) {
+        for k in keys { key(k, down: true) }
+        for k in keys.reversed() { key(k, down: false) }
+        Haptics.tap()
+    }
+
+    func typeText(_ text: String, modifiers: [UInt32] = []) {
+        for scalar in text.unicodeScalars {
+            if scalar == "…" {
+                for _ in 0..<3 { tapKey(0x2E, modifiers: modifiers) }
+                continue
+            }
+            tapKey(KeySym.forScalar(scalar), modifiers: modifiers)
+        }
+    }
+
+    func releaseAllInput() {
+        if buttons != 0 {
+            buttons = 0
+            sendPointer()
+        }
+        canvas?.hardwareKeyboard.releaseAll()
+    }
+
+    // MARK: Clipboard
+
+    func sendClipboardToRemote() {
+        guard let text = UIPasteboard.general.string, !text.isEmpty else { return }
+        lastServerClipboard = text
+        client?.sendClipboard(text)
+        Haptics.tap()
+    }
+
+    /// Types the clipboard as keystrokes — works even where the server ignores clipboard sync
+    /// (e.g. the Windows login screen).
+    func typeClipboard() {
+        guard let text = UIPasteboard.general.string, !text.isEmpty, let client else { return }
+        let chars = Array(text.unicodeScalars.prefix(10_000))
+        DispatchQueue.global(qos: .userInitiated).async {
+            for scalar in chars {
+                let ks = KeySym.forScalar(scalar)
+                client.sendKey(ks, down: true)
+                client.sendKey(ks, down: false)
+                Thread.sleep(forTimeInterval: 0.004)
+            }
+        }
+    }
+}
+
+// MARK: - RFBClientDelegate (called on the protocol thread)
+
+extension SessionModel: RFBClientDelegate {
+    func rfbClient(_ client: RFBClient, didChangeState state: RFBClient.State) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, client === self.client else { return }
+            switch state {
+            case .connecting:
+                self.phase = .connecting("Connecting to \(self.host.displayName)…")
+            case .authenticating:
+                self.phase = .connecting("Signing in…")
+            case .connected(let name, _, _):
+                self.desktopName = name
+                self.phase = .connected
+                self.hasConnectedOnce = true
+                if self.persist, self.host.rememberPassword, let pw = self.password,
+                   Keychain.password(for: self.host.id) != pw {
+                    Keychain.setPassword(pw, for: self.host.id)
+                }
+                self.onConnected?()
+                Haptics.success()
+            case .disconnected(let error):
+                guard let error else { return } // we closed it ourselves
+                if let rfb = error as? RFBError {
+                    switch rfb {
+                    case .passwordRequired:
+                        self.phase = .needsPassword(message: nil)
+                    case .authFailed(let reason):
+                        self.phase = .needsPassword(message: reason.isEmpty ? "That password didn't work." : reason)
+                    case .connectionClosed where self.phase == .connected:
+                        self.phase = .failed("The connection was closed by the computer.")
+                    default:
+                        self.phase = .failed(rfb.localizedDescription)
+                    }
+                } else {
+                    self.phase = .failed(error.localizedDescription)
+                }
+                self.keyboardVisible = false
+            }
+        }
+    }
+
+    func rfbClient(_ client: RFBClient, didResizeTo width: Int, height: Int) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, client === self.client else { return }
+            if self.pointer == .zero || self.pointer.x >= CGFloat(width) || self.pointer.y >= CGFloat(height) {
+                self.pointer = CGPoint(x: width / 2, y: height / 2)
+            }
+            self.screen?.cursorPosition = self.pointer
+            self.screen?.framebufferDidResize()
+        }
+    }
+
+    func rfbClientDidUpdateFramebuffer(_ client: RFBClient) {
+        redrawLock.lock()
+        let alreadyPending = redrawPending
+        redrawPending = true
+        redrawLock.unlock()
+        guard !alreadyPending else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.redrawLock.lock()
+            self.redrawPending = false
+            self.redrawLock.unlock()
+            self.screen?.setNeedsDisplay()
+        }
+    }
+
+    func rfbClient(_ client: RFBClient, didReceiveCursor cursor: RemoteCursor?) {
+        DispatchQueue.main.async { [weak self] in
+            self?.screen?.setCursor(cursor)
+        }
+    }
+
+    func rfbClient(_ client: RFBClient, didReceiveClipboard text: String) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, AppSettings.syncClipboard, text != self.lastServerClipboard else { return }
+            self.lastServerClipboard = text
+            UIPasteboard.general.string = text
+        }
+    }
+
+    func rfbClientDidRingBell(_ client: RFBClient) {
+        DispatchQueue.main.async { Haptics.warning() }
+    }
+}
+
+// MARK: - Haptics
+
+enum Haptics {
+    static func tap() {
+        guard AppSettings.haptics else { return }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+
+    static func press() {
+        guard AppSettings.haptics else { return }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+    }
+
+    static func success() {
+        guard AppSettings.haptics else { return }
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+    }
+
+    static func warning() {
+        guard AppSettings.haptics else { return }
+        UINotificationFeedbackGenerator().notificationOccurred(.warning)
+    }
+}
+
+// MARK: - Framebuffer snapshot (for host thumbnails)
+
+extension Framebuffer {
+    func snapshot(maxWidth: Int) -> CGImage? {
+        var w = 0
+        var h = 0
+        let data: Data = withLockedPixels { base, stride in
+            w = stride
+            h = height
+            return Data(bytes: base, count: stride * height * 4)
+        }
+        guard w > 1, h > 1, let provider = CGDataProvider(data: data as CFData) else { return nil }
+        let space = CGColorSpaceCreateDeviceRGB()
+        let info = CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        guard let full = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4,
+                                 space: space, bitmapInfo: CGBitmapInfo(rawValue: info), provider: provider,
+                                 decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { return nil }
+        let scale = min(1.0, Double(maxWidth) / Double(w))
+        let tw = max(1, Int(Double(w) * scale))
+        let th = max(1, Int(Double(h) * scale))
+        guard let ctx = CGContext(data: nil, width: tw, height: th, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: space, bitmapInfo: info) else { return nil }
+        ctx.interpolationQuality = .high
+        ctx.draw(full, in: CGRect(x: 0, y: 0, width: tw, height: th))
+        return ctx.makeImage()
+    }
+}

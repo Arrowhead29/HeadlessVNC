@@ -1,0 +1,336 @@
+import MetalKit
+import UIKit
+
+/// Metal view that shows the remote framebuffer with zoom/pan, plus a client-drawn cursor.
+/// Only redraws when something changes (framebuffer update, gesture, cursor move).
+final class RemoteScreenView: MTKView {
+    private(set) var framebuffer: Framebuffer?
+    private var renderer: ScreenRenderer?
+
+    /// Zoom relative to "fit to screen" (1 = whole desktop visible).
+    private(set) var zoomLevel: CGFloat = 1
+    /// Top-left of the remote desktop in view points.
+    private(set) var offset: CGPoint = .zero
+    /// Height of the software keyboard overlapping this view, in points.
+    var keyboardInset: CGFloat = 0 {
+        didSet { clampOffset(); setNeedsDisplay() }
+    }
+    /// Pointer position in framebuffer pixels.
+    var cursorPosition: CGPoint = .zero {
+        didSet { if cursorPosition != oldValue { setNeedsDisplay() } }
+    }
+
+    init() {
+        let device = MTLCreateSystemDefaultDevice()
+        super.init(frame: .zero, device: device)
+        colorPixelFormat = .bgra8Unorm
+        framebufferOnly = true
+        enableSetNeedsDisplay = true
+        isPaused = true
+        clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
+        backgroundColor = .black
+        isMultipleTouchEnabled = true
+        if let device, let r = ScreenRenderer(device: device, pixelFormat: colorPixelFormat) {
+            renderer = r
+            delegate = r
+        }
+    }
+
+    required init(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    // MARK: Framebuffer
+
+    func attach(framebuffer: Framebuffer) {
+        self.framebuffer = framebuffer
+        renderer?.resetTexture()
+        zoomLevel = 1
+        clampOffset()
+        setNeedsDisplay()
+    }
+
+    func framebufferDidResize() {
+        zoomLevel = 1
+        clampOffset()
+        setNeedsDisplay()
+    }
+
+    func setCursor(_ cursor: RemoteCursor?) {
+        renderer?.setCursor(cursor)
+        setNeedsDisplay()
+    }
+
+    // MARK: Viewport math
+
+    var framebufferSize: CGSize {
+        guard let fb = framebuffer, fb.width > 0 else { return .zero }
+        return CGSize(width: fb.width, height: fb.height)
+    }
+
+    private var safeRect: CGRect {
+        bounds.inset(by: safeAreaInsets)
+    }
+
+    /// Area not covered by the notch/home indicator or the keyboard.
+    var visibleRect: CGRect {
+        var r = safeRect
+        let covered = max(0, keyboardInset - safeAreaInsets.bottom)
+        r.size.height = max(1, r.height - covered)
+        return r
+    }
+
+    var fitScale: CGFloat {
+        let s = framebufferSize
+        let r = safeRect
+        guard s.width > 0, s.height > 0, r.width > 0, r.height > 0 else { return 1 }
+        return min(r.width / s.width, r.height / s.height)
+    }
+
+    /// Points per framebuffer pixel.
+    var scale: CGFloat { fitScale * zoomLevel }
+
+    private var maxZoom: CGFloat { max(1, 4 / fitScale) }
+
+    func viewPoint(fromFramebuffer p: CGPoint) -> CGPoint {
+        CGPoint(x: offset.x + p.x * scale, y: offset.y + p.y * scale)
+    }
+
+    func framebufferPoint(fromView p: CGPoint) -> CGPoint {
+        let s = scale
+        let size = framebufferSize
+        let x = (p.x - offset.x) / s
+        let y = (p.y - offset.y) / s
+        return CGPoint(x: min(max(0, x), max(0, size.width - 1)), y: min(max(0, y), max(0, size.height - 1)))
+    }
+
+    func clampOffset() {
+        let v = visibleRect
+        let size = framebufferSize
+        let cw = size.width * scale
+        let ch = size.height * scale
+        if cw <= v.width {
+            offset.x = v.minX + (v.width - cw) / 2
+        } else {
+            offset.x = min(v.minX, max(v.maxX - cw, offset.x))
+        }
+        if ch <= v.height {
+            offset.y = v.minY + (v.height - ch) / 2
+        } else {
+            offset.y = min(v.minY, max(v.maxY - ch, offset.y))
+        }
+    }
+
+    func resetZoom() {
+        zoomLevel = 1
+        clampOffset()
+        setNeedsDisplay()
+    }
+
+    func zoom(by factor: CGFloat, around viewAnchor: CGPoint) {
+        let s = scale
+        let anchor = CGPoint(x: (viewAnchor.x - offset.x) / s, y: (viewAnchor.y - offset.y) / s)
+        zoomLevel = min(maxZoom, max(1, zoomLevel * factor))
+        offset = CGPoint(x: viewAnchor.x - anchor.x * scale, y: viewAnchor.y - anchor.y * scale)
+        clampOffset()
+        setNeedsDisplay()
+    }
+
+    func pan(by delta: CGPoint) {
+        offset.x += delta.x
+        offset.y += delta.y
+        clampOffset()
+        setNeedsDisplay()
+    }
+
+    /// Scrolls the view so a framebuffer point stays on screen (trackpad mode, typing).
+    func ensureVisible(framebufferPoint p: CGPoint, margin: CGFloat = 48) {
+        let vp = viewPoint(fromFramebuffer: p)
+        let v = visibleRect
+        let m = min(margin, v.width / 3, v.height / 3)
+        let inner = v.insetBy(dx: m, dy: m)
+        var dx: CGFloat = 0
+        var dy: CGFloat = 0
+        if vp.x < inner.minX { dx = inner.minX - vp.x } else if vp.x > inner.maxX { dx = inner.maxX - vp.x }
+        if vp.y < inner.minY { dy = inner.minY - vp.y } else if vp.y > inner.maxY { dy = inner.maxY - vp.y }
+        if dx != 0 || dy != 0 { pan(by: CGPoint(x: dx, y: dy)) }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        clampOffset()
+        setNeedsDisplay()
+    }
+
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        clampOffset()
+        setNeedsDisplay()
+    }
+}
+
+// MARK: - Renderer
+
+private struct QuadVertex {
+    var position: SIMD2<Float>
+    var uv: SIMD2<Float>
+}
+
+final class ScreenRenderer: NSObject, MTKViewDelegate {
+    private let device: MTLDevice
+    private let queue: MTLCommandQueue
+    private let screenPipeline: MTLRenderPipelineState
+    private let cursorPipeline: MTLRenderPipelineState
+    private let linearSampler: MTLSamplerState
+    private let nearestSampler: MTLSamplerState
+
+    private var texture: MTLTexture?
+    private var textureGeneration = -1
+    private var cursorTexture: MTLTexture?
+    private var cursor: RemoteCursor?
+
+    init?(device: MTLDevice, pixelFormat: MTLPixelFormat) {
+        guard let queue = device.makeCommandQueue(),
+              let library = device.makeDefaultLibrary() else { return nil }
+        self.device = device
+        self.queue = queue
+
+        let screen = MTLRenderPipelineDescriptor()
+        screen.vertexFunction = library.makeFunction(name: "quad_vertex")
+        screen.fragmentFunction = library.makeFunction(name: "screen_fragment")
+        screen.colorAttachments[0].pixelFormat = pixelFormat
+
+        let cursorDesc = MTLRenderPipelineDescriptor()
+        cursorDesc.vertexFunction = library.makeFunction(name: "quad_vertex")
+        cursorDesc.fragmentFunction = library.makeFunction(name: "cursor_fragment")
+        let attachment = cursorDesc.colorAttachments[0]!
+        attachment.pixelFormat = pixelFormat
+        attachment.isBlendingEnabled = true
+        attachment.rgbBlendOperation = .add
+        attachment.alphaBlendOperation = .add
+        attachment.sourceRGBBlendFactor = .one
+        attachment.sourceAlphaBlendFactor = .one
+        attachment.destinationRGBBlendFactor = .oneMinusSourceAlpha
+        attachment.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+
+        guard let sp = try? device.makeRenderPipelineState(descriptor: screen),
+              let cp = try? device.makeRenderPipelineState(descriptor: cursorDesc) else { return nil }
+        screenPipeline = sp
+        cursorPipeline = cp
+
+        func sampler(_ filter: MTLSamplerMinMagFilter) -> MTLSamplerState? {
+            let d = MTLSamplerDescriptor()
+            d.minFilter = .linear
+            d.magFilter = filter
+            d.sAddressMode = .clampToEdge
+            d.tAddressMode = .clampToEdge
+            return device.makeSamplerState(descriptor: d)
+        }
+        guard let lin = sampler(.linear), let near = sampler(.nearest) else { return nil }
+        linearSampler = lin
+        nearestSampler = near
+        super.init()
+    }
+
+    func resetTexture() {
+        texture = nil
+        textureGeneration = -1
+    }
+
+    func setCursor(_ c: RemoteCursor?) {
+        cursor = c
+        guard let c, c.width > 0, c.height > 0 else {
+            cursorTexture = nil
+            return
+        }
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: c.width, height: c.height, mipmapped: false)
+        d.usage = .shaderRead
+        guard let t = device.makeTexture(descriptor: d) else { return }
+        c.pixels.withUnsafeBytes { buf in
+            t.replace(region: MTLRegionMake2D(0, 0, c.width, c.height), mipmapLevel: 0,
+                      withBytes: buf.baseAddress!, bytesPerRow: c.width * 4)
+        }
+        cursorTexture = t
+    }
+
+    func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
+        view.setNeedsDisplay()
+    }
+
+    private func upload(_ fb: Framebuffer) {
+        fb.consume { pixels, width, height, generation, dirty in
+            guard width > 0, height > 0 else { return }
+            if texture == nil || generation != textureGeneration {
+                let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
+                d.usage = .shaderRead
+                d.storageMode = .shared
+                texture = device.makeTexture(descriptor: d)
+                textureGeneration = generation
+                texture?.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0,
+                                 withBytes: pixels, bytesPerRow: width * 4)
+                return
+            }
+            guard let t = texture, let d = dirty else { return }
+            let x = max(0, d.x)
+            let y = max(0, d.y)
+            let w = min(d.maxX, width) - x
+            let h = min(d.maxY, height) - y
+            guard w > 0, h > 0 else { return }
+            t.replace(region: MTLRegionMake2D(x, y, w, h), mipmapLevel: 0,
+                      withBytes: pixels + y * width + x, bytesPerRow: width * 4)
+        }
+    }
+
+    private func quad(_ r: CGRect, in size: CGSize) -> [QuadVertex] {
+        func ndc(_ x: CGFloat, _ y: CGFloat) -> SIMD2<Float> {
+            SIMD2(Float(x / size.width * 2 - 1), Float(1 - y / size.height * 2))
+        }
+        return [
+            QuadVertex(position: ndc(r.minX, r.minY), uv: SIMD2(0, 0)),
+            QuadVertex(position: ndc(r.minX, r.maxY), uv: SIMD2(0, 1)),
+            QuadVertex(position: ndc(r.maxX, r.minY), uv: SIMD2(1, 0)),
+            QuadVertex(position: ndc(r.maxX, r.maxY), uv: SIMD2(1, 1)),
+        ]
+    }
+
+    func draw(in view: MTKView) {
+        guard let screen = view as? RemoteScreenView else { return }
+        if let fb = screen.framebuffer { upload(fb) }
+
+        guard let pass = view.currentRenderPassDescriptor,
+              let drawable = view.currentDrawable,
+              let commands = queue.makeCommandBuffer(),
+              let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else { return }
+
+        let size = view.bounds.size
+        if let texture, size.width > 0, size.height > 0 {
+            let s = screen.scale
+            let rect = CGRect(origin: screen.offset,
+                              size: CGSize(width: CGFloat(texture.width) * s, height: CGFloat(texture.height) * s))
+            let verts = quad(rect, in: size)
+            encoder.setRenderPipelineState(screenPipeline)
+            verts.withUnsafeBytes { encoder.setVertexBytes($0.baseAddress!, length: $0.count, index: 0) }
+            encoder.setFragmentTexture(texture, index: 0)
+            let devicePixelsPerRemotePixel = s * view.contentScaleFactor
+            encoder.setFragmentSamplerState(devicePixelsPerRemotePixel >= 1.5 ? nearestSampler : linearSampler, index: 0)
+            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+
+            if let cursorTexture, let cursor {
+                // Keep the pointer legible when the desktop is scaled way down.
+                let cs = max(s, 0.75)
+                let tip = screen.viewPoint(fromFramebuffer: screen.cursorPosition)
+                let r = CGRect(x: tip.x - CGFloat(cursor.hotX) * cs, y: tip.y - CGFloat(cursor.hotY) * cs,
+                               width: CGFloat(cursor.width) * cs, height: CGFloat(cursor.height) * cs)
+                let cv = quad(r, in: size)
+                encoder.setRenderPipelineState(cursorPipeline)
+                cv.withUnsafeBytes { encoder.setVertexBytes($0.baseAddress!, length: $0.count, index: 0) }
+                encoder.setFragmentTexture(cursorTexture, index: 0)
+                encoder.setFragmentSamplerState(linearSampler, index: 0)
+                encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+            }
+        }
+        encoder.endEncoding()
+        commands.present(drawable)
+        commands.commit()
+    }
+}
