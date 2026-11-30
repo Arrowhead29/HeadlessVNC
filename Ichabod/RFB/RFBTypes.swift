@@ -20,7 +20,7 @@ enum RFBEncoding {
     static func compressLevel(_ level: Int) -> Int32 { -256 + Int32(max(0, min(9, level))) }
 }
 
-/// The only pixel format Deskport asks for: 32 bpp, depth 24, little-endian, 0x00RRGGBB.
+/// The only pixel format Ichabod asks for: 32 bpp, depth 24, little-endian, 0x00RRGGBB.
 /// In memory that is B, G, R, X — which maps straight onto a BGRA8 Metal texture.
 struct PixelFormat {
     var bitsPerPixel: UInt8 = 32

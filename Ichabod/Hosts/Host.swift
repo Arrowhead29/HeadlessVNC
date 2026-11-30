@@ -90,7 +90,7 @@ final class HostStore {
 
     init() {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Deskport", isDirectory: true)
+            .appendingPathComponent("Ichabod", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         fileURL = dir.appendingPathComponent("hosts.json")
         load()
@@ -164,7 +164,7 @@ final class HostStore {
 // MARK: - Keychain
 
 enum Keychain {
-    private static let service = "com.arrowhead.deskport.vnc"
+    private static let service = "app.ichabod.ios.vnc"
 
     static func password(for id: UUID) -> String? {
         let query: [String: Any] = [
@@ -200,7 +200,7 @@ enum Keychain {
 enum ThumbnailStore {
     private static var directory: URL {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Deskport/Thumbnails", isDirectory: true)
+            .appendingPathComponent("Ichabod/Thumbnails", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }

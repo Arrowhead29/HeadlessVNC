@@ -1,4 +1,4 @@
-"""Line-by-line Python mirror of Deskport's Swift RFB core, used to verify protocol logic
+"""Line-by-line Python mirror of Ichabod's Swift RFB core, used to verify protocol logic
 against a real VNC server. Each function corresponds to the Swift function of the same name."""
 import socket, struct, zlib, io, sys, time
 from PIL import Image
@@ -6,7 +6,7 @@ from PIL import Image
 # ---- DES (mirror of DES.swift; tables parsed from the Swift source) ----
 import re
 import os
-_src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../Deskport/RFB/DES.swift')).read()
+_src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../Ichabod/RFB/DES.swift')).read()
 def _table(name):
     m = re.search(r'static let %s: \[[A-Za-z0-9\[\]]+\] = \[(.*?)\n    \]' % name, _src, re.S)
     return [int(x) for x in re.findall(r'\d+', m.group(1))]

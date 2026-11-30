@@ -1,5 +1,5 @@
 import Foundation
-// zlib comes in through Config/Deskport-Bridging-Header.h (#include <zlib.h>) and -lz.
+// zlib comes in through Config/Ichabod-Bridging-Header.h (#include <zlib.h>) and -lz.
 
 /// A growable raw byte buffer that avoids Array copy-on-write in hot decoder loops.
 final class ByteBuffer {

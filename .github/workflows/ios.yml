@@ -33,8 +33,8 @@ jobs:
           set -o pipefail
           xcodebuild -version
           xcodebuild build \
-            -project Deskport.xcodeproj \
-            -scheme Deskport \
+            -project Ichabod.xcodeproj \
+            -scheme Ichabod \
             -configuration Release \
             -destination 'generic/platform=iOS' \
             -derivedDataPath build/DerivedData \
@@ -52,13 +52,13 @@ jobs:
       - name: Package unsigned IPA (for sideloading)
         run: |
           mkdir -p build/Payload
-          cp -R build/DerivedData/Build/Products/Release-iphoneos/Deskport.app build/Payload/
-          cd build && zip -qr Deskport-unsigned.ipa Payload
+          cp -R build/DerivedData/Build/Products/Release-iphoneos/Ichabod.app build/Payload/
+          cd build && zip -qr Ichabod-unsigned.ipa Payload
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Deskport-unsigned-ipa
-          path: build/Deskport-unsigned.ipa
+          name: Ichabod-unsigned-ipa
+          path: build/Ichabod-unsigned.ipa
           retention-days: 14
 
   testflight:
@@ -68,7 +68,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 45
     env:
-      BUNDLE_ID: com.arrowhead.deskport
+      BUNDLE_ID: app.ichabod.ios
       APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
       APP_STORE_CONNECT_KEY_IDENTIFIER: ${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}
       APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
@@ -103,10 +103,10 @@ jobs:
       - name: Set build number
         run: |
           sed -i '' "s/CURRENT_PROJECT_VERSION = 1;/CURRENT_PROJECT_VERSION = ${{ github.run_number }};/g" \
-            Deskport.xcodeproj/project.pbxproj
+            Ichabod.xcodeproj/project.pbxproj
 
       - name: Build signed IPA
-        run: xcode-project build-ipa --project Deskport.xcodeproj --scheme Deskport
+        run: xcode-project build-ipa --project Ichabod.xcodeproj --scheme Ichabod
 
       - name: Upload to TestFlight
         run: |

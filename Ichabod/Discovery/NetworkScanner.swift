@@ -23,7 +23,7 @@ final class NetworkScanner {
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var browser: NWBrowser?
 
-    nonisolated private static let probeQueue = DispatchQueue(label: "deskport.probe", attributes: .concurrent)
+    nonisolated private static let probeQueue = DispatchQueue(label: "ichabod.probe", attributes: .concurrent)
 
     func start() {
         stop()

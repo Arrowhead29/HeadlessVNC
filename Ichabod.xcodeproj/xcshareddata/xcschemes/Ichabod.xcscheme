@@ -15,9 +15,9 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "D5C0DE000000000000000009"
-               BuildableName = "Deskport.app"
-               BlueprintName = "Deskport"
-               ReferencedContainer = "container:Deskport.xcodeproj">
+               BuildableName = "Ichabod.app"
+               BlueprintName = "Ichabod"
+               ReferencedContainer = "container:Ichabod.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
       </BuildActionEntries>
@@ -44,9 +44,9 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "D5C0DE000000000000000009"
-            BuildableName = "Deskport.app"
-            BlueprintName = "Deskport"
-            ReferencedContainer = "container:Deskport.xcodeproj">
+            BuildableName = "Ichabod.app"
+            BlueprintName = "Ichabod"
+            ReferencedContainer = "container:Ichabod.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </LaunchAction>
@@ -61,9 +61,9 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "D5C0DE000000000000000009"
-            BuildableName = "Deskport.app"
-            BlueprintName = "Deskport"
-            ReferencedContainer = "container:Deskport.xcodeproj">
+            BuildableName = "Ichabod.app"
+            BlueprintName = "Ichabod"
+            ReferencedContainer = "container:Ichabod.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </ProfileAction>

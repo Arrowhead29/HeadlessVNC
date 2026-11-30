@@ -1,5 +1,5 @@
 //
-//  Deskport-Bridging-Header.h
+//  Ichabod-Bridging-Header.h
 //  Exposes the system zlib (linked with -lz) to Swift for ZRLE and Tight decoding.
 //
 

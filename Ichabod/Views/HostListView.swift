@@ -18,7 +18,7 @@ struct HostListView: View {
                     grid
                 }
             }
-            .navigationTitle("Deskport")
+            .navigationTitle("Ichabod")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button { showSettings = true } label: { Image(systemName: "gearshape") }

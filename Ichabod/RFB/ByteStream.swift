@@ -31,7 +31,7 @@ enum RFBError: LocalizedError, Equatable {
             return reason.isEmpty ? "The server refused the connection." : reason
         case .noSupportedSecurity(let types):
             let list = types.map(String.init).joined(separator: ", ")
-            return "The server only offers security types Deskport doesn't support (\(list)). "
+            return "The server only offers security types Ichabod doesn't support (\(list)). "
                 + "Set the server to use plain VNC password authentication with encryption off or \"prefer off\"."
         case .passwordRequired:
             return "This computer requires a password."
@@ -136,7 +136,7 @@ final class RFBReader {
 /// protocol thread through blocking reads, with simple back-pressure.
 final class NWByteStream: ByteStream {
     private let connection: NWConnection
-    private let queue = DispatchQueue(label: "deskport.network", qos: .userInteractive)
+    private let queue = DispatchQueue(label: "ichabod.network", qos: .userInteractive)
     private let cond = NSCondition()
     private var buffer = [UInt8]()
     private var readIndex = 0

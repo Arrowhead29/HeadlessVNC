@@ -7,15 +7,15 @@
 	objects = {
 
 /* Begin PBXFileReference section */
-		D5C0DE000000000000000001 /* Deskport.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Deskport.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		D5C0DE000000000000000001 /* Ichabod.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Ichabod.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		D5C0DE000000000000000007 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
-		D5C0DE000000000000000008 /* Deskport-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "Deskport-Bridging-Header.h"; sourceTree = "<group>"; };
+		D5C0DE000000000000000008 /* Ichabod-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "Ichabod-Bridging-Header.h"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
-		D5C0DE000000000000000002 /* Deskport */ = {
+		D5C0DE000000000000000002 /* Ichabod */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
-			path = Deskport;
+			path = Ichabod;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -34,7 +34,7 @@
 		D5C0DE000000000000000004 = {
 			isa = PBXGroup;
 			children = (
-				D5C0DE000000000000000002 /* Deskport */,
+				D5C0DE000000000000000002 /* Ichabod */,
 				D5C0DE000000000000000006 /* Config */,
 				D5C0DE000000000000000005 /* Products */,
 			);
@@ -44,7 +44,7 @@
 			isa = PBXGroup;
 			children = (
 				D5C0DE000000000000000007 /* Info.plist */,
-				D5C0DE000000000000000008 /* Deskport-Bridging-Header.h */,
+				D5C0DE000000000000000008 /* Ichabod-Bridging-Header.h */,
 			);
 			path = Config;
 			sourceTree = "<group>";
@@ -52,7 +52,7 @@
 		D5C0DE000000000000000005 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				D5C0DE000000000000000001 /* Deskport.app */,
+				D5C0DE000000000000000001 /* Ichabod.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -60,9 +60,9 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		D5C0DE000000000000000009 /* Deskport */ = {
+		D5C0DE000000000000000009 /* Ichabod */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = D5C0DE000000000000000012 /* Build configuration list for PBXNativeTarget "Deskport" */;
+			buildConfigurationList = D5C0DE000000000000000012 /* Build configuration list for PBXNativeTarget "Ichabod" */;
 			buildPhases = (
 				D5C0DE00000000000000000A /* Sources */,
 				D5C0DE000000000000000003 /* Frameworks */,
@@ -73,13 +73,13 @@
 			dependencies = (
 			);
 			fileSystemSynchronizedGroups = (
-				D5C0DE000000000000000002 /* Deskport */,
+				D5C0DE000000000000000002 /* Ichabod */,
 			);
-			name = Deskport;
+			name = Ichabod;
 			packageProductDependencies = (
 			);
-			productName = Deskport;
-			productReference = D5C0DE000000000000000001 /* Deskport.app */;
+			productName = Ichabod;
+			productReference = D5C0DE000000000000000001 /* Ichabod.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -97,7 +97,7 @@
 					};
 				};
 			};
-			buildConfigurationList = D5C0DE000000000000000011 /* Build configuration list for PBXProject "Deskport" */;
+			buildConfigurationList = D5C0DE000000000000000011 /* Build configuration list for PBXProject "Ichabod" */;
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
@@ -111,7 +111,7 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				D5C0DE000000000000000009 /* Deskport */,
+				D5C0DE000000000000000009 /* Ichabod */,
 			);
 		};
 /* End PBXProject section */
@@ -205,7 +205,7 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Config/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = Deskport;
+				INFOPLIST_KEY_CFBundleDisplayName = Ichabod;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -221,11 +221,11 @@
 					"$(inherited)",
 					"-lz",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.arrowhead.deskport;
+				PRODUCT_BUNDLE_IDENTIFIER = app.ichabod.ios;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTS_MACCATALYST = NO;
 				SWIFT_EMIT_LOC_STRINGS = YES;
-				SWIFT_OBJC_BRIDGING_HEADER = "Config/Deskport-Bridging-Header.h";
+				SWIFT_OBJC_BRIDGING_HEADER = "Config/Ichabod-Bridging-Header.h";
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -243,7 +243,7 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Config/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = Deskport;
+				INFOPLIST_KEY_CFBundleDisplayName = Ichabod;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -259,11 +259,11 @@
 					"$(inherited)",
 					"-lz",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.arrowhead.deskport;
+				PRODUCT_BUNDLE_IDENTIFIER = app.ichabod.ios;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTS_MACCATALYST = NO;
 				SWIFT_EMIT_LOC_STRINGS = YES;
-				SWIFT_OBJC_BRIDGING_HEADER = "Config/Deskport-Bridging-Header.h";
+				SWIFT_OBJC_BRIDGING_HEADER = "Config/Ichabod-Bridging-Header.h";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -272,7 +272,7 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		D5C0DE000000000000000011 /* Build configuration list for PBXProject "Deskport" */ = {
+		D5C0DE000000000000000011 /* Build configuration list for PBXProject "Ichabod" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				D5C0DE00000000000000000D /* Debug */,
@@ -281,7 +281,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		D5C0DE000000000000000012 /* Build configuration list for PBXNativeTarget "Deskport" */ = {
+		D5C0DE000000000000000012 /* Build configuration list for PBXNativeTarget "Ichabod" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				D5C0DE00000000000000000F /* Debug */,

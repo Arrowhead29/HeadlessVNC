@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Deskport connects to computers on your network and can scan it to find VNC servers.</string>
+	<string>Ichabod connects to computers on your network and can scan it to find VNC servers.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_rfb._tcp</string>

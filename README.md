@@ -1,4 +1,4 @@
-# Deskport
+# Ichabod
 
 A native iPhone/iPad VNC remote desktop app (SwiftUI + UIKit + Metal), built around
 Windows PCs running TightVNC or UltraVNC. It needs iOS 17+ and uses no third-party packages.
@@ -16,15 +16,15 @@ Windows PCs running TightVNC or UltraVNC. It needs iOS 17+ and uses no third-par
 ### TestFlight setup (one time, on your PC's browser)
 
 1. **Register the bundle ID.** On developer.apple.com, go to *Certificates, IDs & Profiles →
-   Identifiers → +*. Choose *App IDs → App*, select *Explicit*, and enter `com.arrowhead.deskport`.
+   Identifiers → +*. Choose *App IDs → App*, select *Explicit*, and enter `app.ichabod.ios`.
 2. **Create the app record.** On appstoreconnect.apple.com, go to *Apps → + → New App*.
    Choose iOS, pick that bundle ID, and enter any SKU. The name has to be unique on the
-   App Store, so use something like "Deskport VNC" if "Deskport" is taken.
+   App Store, so use something like "Ichabod VNC" if "Ichabod" is taken.
 3. **Create an API key.** In App Store Connect, go to *Users and Access → Integrations →
    App Store Connect API → +*. Give it **Admin** access and download the `.p8` file (you can
    only download it once). Note the **Key ID** and the **Issuer ID**.
 4. **Create a signing key.** In PowerShell, run
-   `ssh-keygen -t rsa -b 2048 -m PEM -f deskport_signing_key` and press Enter twice
+   `ssh-keygen -t rsa -b 2048 -m PEM -f ichabod_signing_key` and press Enter twice
    to skip the passphrase.
 5. **Add four repository secrets** under *Settings → Secrets and variables → Actions → New
    repository secret*:
@@ -34,7 +34,7 @@ Windows PCs running TightVNC or UltraVNC. It needs iOS 17+ and uses no third-par
    | `APP_STORE_CONNECT_ISSUER_ID` | Issuer ID |
    | `APP_STORE_CONNECT_KEY_IDENTIFIER` | Key ID |
    | `APP_STORE_CONNECT_PRIVATE_KEY` | full contents of the `.p8` file |
-   | `CERTIFICATE_PRIVATE_KEY` | full contents of `deskport_signing_key` (the file *without* `.pub`) |
+   | `CERTIFICATE_PRIVATE_KEY` | full contents of `ichabod_signing_key` (the file *without* `.pub`) |
 
 6. Run the workflow. After Apple finishes processing (about 5–15 minutes), the build shows
    up in the TestFlight app on your iPhone.
@@ -49,7 +49,7 @@ build for free.
 
 ### With a Mac (optional)
 
-Open `Deskport.xcodeproj` in Xcode 16+, set your Team under *Signing & Capabilities*,
+Open `Ichabod.xcodeproj` in Xcode 16+, set your Team under *Signing & Capabilities*,
 and run it on your iPhone.
 
 ### First launch
@@ -62,7 +62,7 @@ iOS asks for **Local Network** access. Allow it, then tap *Reconnect*.
 2. TightVNC Server → *Configuration* → *Server* tab: set a **primary password**
    (VNC passwords use at most 8 characters).
 3. Allow TightVNC through Windows Firewall on **Private** networks (TCP 5900).
-4. In Deskport tap **+ → Scan Network**, or add the PC by IP address.
+4. In Ichabod tap **+ → Scan Network**, or add the PC by IP address.
 
 UltraVNC works too. Use the standard VNC password and *not* MS-Logon. RealVNC Server
 only works if it's set to "VNC password" authentication with encryption set to *Prefer off*.
@@ -94,7 +94,7 @@ iPhone, then add the PC by its Tailscale IP (100.x.y.z). You won't need to forwa
 ## Project layout
 
 ```
-Deskport/
+Ichabod/
   App/          App entry + settings keys
   RFB/          Protocol core: stream, client, DES auth, zlib, decoders, keysyms
   Session/      Session model, Metal view + shaders, gestures, keyboards, toolbar

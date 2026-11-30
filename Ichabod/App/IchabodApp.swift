@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct DeskportApp: App {
+struct IchabodApp: App {
     @State private var store = HostStore()
 
     var body: some Scene {

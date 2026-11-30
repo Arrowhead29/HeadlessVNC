@@ -71,7 +71,7 @@ final class RFBClient {
 
     func start() {
         let t = Thread { [weak self] in self?.run() }
-        t.name = "deskport.rfb"
+        t.name = "ichabod.rfb"
         t.qualityOfService = .userInteractive
         t.stackSize = 1 << 20
         thread = t
