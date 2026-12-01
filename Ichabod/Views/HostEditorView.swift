@@ -9,6 +9,7 @@ struct HostEditorView: View {
     @State private var portText: String
     @State private var password: String
     @State private var awayText: String
+    @State private var showAwayGuide = false
     let isNew: Bool
 
     init(host: Host, isNew: Bool) {
@@ -42,14 +43,19 @@ struct HostEditorView: View {
                 }
 
                 Section {
-                    TextField("Public IP or host name with port", text: $awayText)
+                    TextField("Public IP and port", text: $awayText)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                    Button {
+                        showAwayGuide = true
+                    } label: {
+                        Label("Set Up Step by Step", systemImage: "globe")
+                    }
                 } header: {
                     Text("Away From Home")
                 } footer: {
-                    Text("Optional. Ichabod tries the home address first, then this one. Forward a port on your router to this PC's port 5900, then enter your home's public IP and that port, like 203.0.113.7:49152.")
+                    Text("Optional. Ichabod tries the home address first, then this one, like 203.0.113.7:49152.")
                 }
 
                 Section {
@@ -78,6 +84,16 @@ struct HostEditorView: View {
                     Text("Display & Input")
                 } footer: {
                     Text("Use Balanced or Low bandwidth when connecting away from home. With ⌘ → Ctrl on, ⌘C / ⌘V work like Ctrl+C / Ctrl+V on Windows.")
+                }
+            }
+            .sheet(isPresented: $showAwayGuide) {
+                NavigationStack {
+                    AwayGuideView(target: .editor(
+                        name: host.name.isEmpty ? addressText : host.name,
+                        homeAddress: Host.parseAddress(addressText).host,
+                        homePort: Int(portText) ?? 5900,
+                        onUse: { awayText = $0 }
+                    )) { showAwayGuide = false }
                 }
             }
             .navigationTitle(isNew ? "Add Computer" : "Edit Computer")

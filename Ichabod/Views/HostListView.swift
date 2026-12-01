@@ -8,6 +8,11 @@ struct HostListView: View {
     @State private var session: SessionModel?
     @State private var pendingDelete: Host?
     @State private var hostFromScan: Host?
+    @State private var showPCGuide = false
+    @State private var pcGuideIsWelcome = false
+    @State private var awayGuideHost: Host?
+    @State private var pendingAction: GuideAction?
+    @AppStorage("hasSeenWelcome") private var hasSeenWelcome = false
 
     var body: some View {
         NavigationStack {
@@ -29,6 +34,9 @@ struct HostListView: View {
                     Menu {
                         Button("Add Computer", systemImage: "plus") { editing = Host() }
                         Button("Scan Network", systemImage: "dot.radiowaves.left.and.right") { showScan = true }
+                        Section {
+                            Button("Set Up a PC", systemImage: "questionmark.circle") { openPCGuide() }
+                        }
                     } label: {
                         Image(systemName: "plus")
                     }
@@ -49,8 +57,32 @@ struct HostListView: View {
                     showScan = false
                 }
             }
-            .sheet(isPresented: $showSettings) {
-                SettingsView()
+            .sheet(isPresented: $showSettings, onDismiss: runPendingAction) {
+                SettingsView { action in
+                    pendingAction = action
+                    showSettings = false
+                }
+            }
+            .sheet(isPresented: $showPCGuide, onDismiss: runPendingAction) {
+                NavigationStack {
+                    PCSetupGuideView(isWelcome: pcGuideIsWelcome) { action in
+                        pendingAction = action
+                        showPCGuide = false
+                    }
+                }
+                .interactiveDismissDisabled(pcGuideIsWelcome)
+            }
+            .sheet(item: $awayGuideHost) { host in
+                NavigationStack {
+                    AwayGuideView(target: .store(host.id)) { awayGuideHost = nil }
+                }
+            }
+            .onAppear {
+                if store.hosts.isEmpty, !hasSeenWelcome {
+                    hasSeenWelcome = true
+                    pcGuideIsWelcome = true
+                    showPCGuide = true
+                }
             }
             .fullScreenCover(item: $session) { model in
                 SessionView(model: model)
@@ -67,6 +99,20 @@ struct HostListView: View {
             } message: {
                 Text("Its saved password is removed too.")
             }
+        }
+    }
+
+    private func openPCGuide() {
+        pcGuideIsWelcome = false
+        showPCGuide = true
+    }
+
+    private func runPendingAction() {
+        guard let action = pendingAction else { return }
+        pendingAction = nil
+        switch action {
+        case .scan: showScan = true
+        case .addManually: editing = Host()
         }
     }
 
@@ -91,6 +137,7 @@ struct HostListView: View {
                         Button("Connect", systemImage: "play.fill") { connect(host) }
                         Button("Edit", systemImage: "pencil") { editing = host }
                         Button("Duplicate", systemImage: "plus.square.on.square") { store.duplicate(host) }
+                        Button("Connect From Anywhere", systemImage: "globe") { awayGuideHost = host }
                         Divider()
                         Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = host }
                     }
@@ -112,18 +159,22 @@ struct HostListView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
         } description: {
-            Text("Ichabod connects to Windows PCs running TightVNC. Scan your Wi-Fi to find one, or add it by its IP address.")
+            Text("Ichabod connects to Windows PCs running TightVNC. The setup guide walks you through it in about five minutes.")
         } actions: {
             Button {
-                showScan = true
+                openPCGuide()
             } label: {
-                Label("Scan Network", systemImage: "dot.radiowaves.left.and.right")
+                Text("Set Up My PC")
+                    .fontWeight(.semibold)
                     .padding(.horizontal, 6)
             }
             .prominentButtonStyle()
             .controlSize(.large)
-            Button("Add Manually") { editing = Host() }
-                .secondaryButtonStyle()
+            HStack(spacing: 10) {
+                Button("Scan Network") { showScan = true }
+                Button("Add Manually") { editing = Host() }
+            }
+            .secondaryButtonStyle()
         }
     }
 }
