@@ -18,6 +18,7 @@ final class InputController: NSObject, UIGestureRecognizerDelegate {
     private let pinch = UIPinchGestureRecognizer()
     private let hold = UILongPressGestureRecognizer()
 
+    private let multiFinger = MultiFingerGestures()
     private var lastHoldLocation: CGPoint?
     private var lastPinchLocation: CGPoint?
     private var pinching = false
@@ -51,6 +52,8 @@ final class InputController: NSObject, UIGestureRecognizerDelegate {
             g.delegate = self
             view.addGestureRecognizer(g)
         }
+        multiFinger.session = { [weak self] in self?.session }
+        multiFinger.install(on: view)
     }
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
@@ -134,6 +137,7 @@ final class InputController: NSObject, UIGestureRecognizerDelegate {
         g.setTranslation(.zero, in: view)
         guard !pinching else { return }
         session.scrollGesture(translation: t, began: began)
+        if g.state == .ended { session.startScrollMomentum(velocity: g.velocity(in: view)) }
     }
 
     @objc private func handlePinch(_ g: UIPinchGestureRecognizer) {
@@ -144,7 +148,13 @@ final class InputController: NSObject, UIGestureRecognizerDelegate {
             pinching = true
             lastPinchLocation = location
         case .changed:
-            if let last = lastPinchLocation, g.numberOfTouches >= 2 {
+            // Three or four fingers are a swipe, not a pinch.
+            guard g.numberOfTouches == 2 else {
+                g.scale = 1
+                lastPinchLocation = location
+                return
+            }
+            if let last = lastPinchLocation {
                 view.pan(by: CGPoint(x: location.x - last.x, y: location.y - last.y))
             }
             view.zoom(by: g.scale, around: location)

@@ -12,6 +12,16 @@ final class RemoteScreenView: MTKView {
     /// Top-left of the remote desktop in view points.
     private(set) var offset: CGPoint = .zero
     /// Height of the software keyboard overlapping this view, in points.
+    /// Fill the area with the desktop (cropping the overflow) instead of fitting it with bars.
+    var fillsScreen = false {
+        didSet {
+            guard fillsScreen != oldValue else { return }
+            zoomLevel = 1
+            clampOffset()
+            setNeedsDisplay()
+        }
+    }
+
     var keyboardInset: CGFloat = 0 {
         didSet { clampOffset(); setNeedsDisplay() }
     }
@@ -103,7 +113,9 @@ final class RemoteScreenView: MTKView {
         let s = framebufferSize
         let r = safeRect
         guard s.width > 0, s.height > 0, r.width > 0, r.height > 0 else { return 1 }
-        return min(r.width / s.width, r.height / s.height)
+        return fillsScreen
+            ? max(r.width / s.width, r.height / s.height)
+            : min(r.width / s.width, r.height / s.height)
     }
 
     /// Points per framebuffer pixel.
@@ -235,6 +247,7 @@ private final class ZoomAnimation: NSObject {
     func start() {
         startTime = CACurrentMediaTime()
         let link = CADisplayLink(target: self, selector: #selector(tick))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         link.add(to: .main, forMode: .common)
         self.link = link
     }

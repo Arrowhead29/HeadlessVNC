@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>CADisableMinimumFrameDurationOnPhone</key>
+	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Ichabod connects to computers on your network and can scan it to find VNC servers.</string>
 	<key>NSBonjourServices</key>

@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SwiftUI
 import UIKit
 
 /// What the bottom half shows in laptop mode.
@@ -27,6 +28,8 @@ final class SessionModel: Identifiable {
     var screens: [RemoteScreen] = []
     /// Index into `screens` being shown, or nil for the whole desktop.
     var selectedScreen: Int?
+    /// Fill the screen area with the desktop (no black bars); remembered per PC.
+    private(set) var fillScreen = false
     /// The PC allows file transfer (TightVNC with "Enable file transfers" on).
     var canTransferFiles = false
     var showFiles = false
@@ -56,6 +59,7 @@ final class SessionModel: Identifiable {
         self.host = host
         self.persist = persist
         self.inputMode = host.inputMode
+        self.fillScreen = UserDefaults.standard.bool(forKey: "fill.\(host.id.uuidString)")
         self.onConnected = onConnected
         self.onSnapshot = onSnapshot
         self.password = persist ? Keychain.password(for: host.id) : nil
@@ -67,6 +71,7 @@ final class SessionModel: Identifiable {
 
     func attach(canvas: SessionCanvasView) {
         self.canvas = canvas
+        canvas.screen.fillsScreen = fillScreen
         if let client { canvas.screen.attach(framebuffer: client.framebuffer) }
         applyScreenSelection(recenterPointer: false)
     }
@@ -97,6 +102,7 @@ final class SessionModel: Identifiable {
     func disconnect() {
         takeSnapshot()
         releaseAllInput()
+        stopScrollMomentum()
         client?.delegate = nil
         client?.stop()
         client = nil
@@ -137,8 +143,63 @@ final class SessionModel: Identifiable {
         screen.ensureVisible(framebufferPoint: pointer)
     }
 
+    func setFillScreen(_ on: Bool) {
+        fillScreen = on
+        screen?.fillsScreen = on
+        screen?.ensureVisible(framebufferPoint: pointer)
+        UserDefaults.standard.set(on, forKey: "fill.\(host.id.uuidString)")
+        Haptics.tap()
+    }
+
+    /// Toggle between the current view and 2× around the pointer (three-finger double-tap).
+    func toggleQuickZoom() {
+        guard let screen else { return }
+        if screen.zoomLevel > 1.05 {
+            screen.setZoom(1, centeredOn: pointer)
+        } else {
+            screen.setZoom(2, centeredOn: pointer)
+        }
+        Haptics.tap()
+    }
+
+    // MARK: Momentum scrolling
+
+    @ObservationIgnored private var momentumLink: CADisplayLink?
+    @ObservationIgnored private var momentumVelocity: CGPoint = .zero
+    @ObservationIgnored private var momentumTime: CFTimeInterval = 0
+
+    /// Keeps scrolling after the fingers lift, slowing down like iOS, until touched again.
+    func startScrollMomentum(velocity: CGPoint) {
+        stopScrollMomentum()
+        guard hypot(velocity.x, velocity.y) > 300 else { return }
+        momentumVelocity = velocity
+        momentumTime = CACurrentMediaTime()
+        let link = CADisplayLink(target: DisplayLinkTarget { [weak self] in self?.stepMomentum() },
+                                 selector: #selector(DisplayLinkTarget.tick))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 120, preferred: 60)
+        link.add(to: .main, forMode: .common)
+        momentumLink = link
+    }
+
+    func stopScrollMomentum() {
+        momentumLink?.invalidate()
+        momentumLink = nil
+    }
+
+    private func stepMomentum() {
+        let now = CACurrentMediaTime()
+        let dt = CGFloat(min(0.05, now - momentumTime))
+        momentumTime = now
+        scrollGesture(translation: CGPoint(x: momentumVelocity.x * dt, y: momentumVelocity.y * dt), began: false)
+        let decay = pow(0.135, dt) // UIScrollView's normal deceleration
+        momentumVelocity = CGPoint(x: momentumVelocity.x * decay, y: momentumVelocity.y * decay)
+        if hypot(momentumVelocity.x, momentumVelocity.y) < 40 { stopScrollMomentum() }
+    }
+
     func setLaptopMode(_ on: Bool) {
-        laptopMode = on
+        withAnimation(.spring(duration: 0.45, bounce: 0.12)) {
+            laptopMode = on
+        }
         laptopModeIsAutomatic = false
         if on { keyboardVisible = false }
         UserDefaults.standard.set(on, forKey: AppSettings.laptopModeKey)
@@ -150,11 +211,11 @@ final class SessionModel: Identifiable {
     func applyLaptopPose(_ inPose: Bool) {
         guard AppSettings.autoLaptopMode else { return }
         if inPose, !laptopMode {
-            laptopMode = true
+            withAnimation(.spring(duration: 0.45, bounce: 0.12)) { laptopMode = true }
             laptopModeIsAutomatic = true
             keyboardVisible = false
         } else if !inPose, laptopMode, laptopModeIsAutomatic {
-            laptopMode = false
+            withAnimation(.spring(duration: 0.45, bounce: 0.12)) { laptopMode = false }
             laptopModeIsAutomatic = false
         }
     }
@@ -465,6 +526,13 @@ extension SessionModel: RFBClientDelegate {
 }
 
 // MARK: - Haptics
+
+/// CADisplayLink needs an Objective-C target; this forwards ticks to a closure.
+final class DisplayLinkTarget: NSObject {
+    private let action: () -> Void
+    init(_ action: @escaping () -> Void) { self.action = action }
+    @objc func tick() { action() }
+}
 
 enum Haptics {
     /// Light tick for UI actions (toolbar, shortcuts).

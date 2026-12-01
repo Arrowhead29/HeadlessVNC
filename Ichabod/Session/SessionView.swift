@@ -25,7 +25,10 @@ struct SessionView: View {
                         Color.black.frame(height: split.gap)
                         DeckView(model: model, bottomInset: insets.bottom)
                             .frame(height: split.bottom)
-                            .transition(.move(edge: .bottom))
+                            .transition(.asymmetric(
+                                insertion: .move(edge: .bottom).combined(with: .opacity),
+                                removal: .move(edge: .bottom).combined(with: .opacity)
+                            ))
                     }
                 }
                 .onAppear { model.applyLaptopPose(laptopPose) }
@@ -298,6 +301,9 @@ struct SessionToolbar: View {
     private var zoomMenu: some View {
         Menu {
             Button("Fit to Screen", systemImage: "arrow.down.right.and.arrow.up.left") { model.fitToScreen() }
+            Toggle(isOn: Binding(get: { model.fillScreen }, set: { model.setFillScreen($0) })) {
+                Label("Fill Screen", systemImage: "rectangle.expand.vertical")
+            }
             Section("Zoom Around Pointer") {
                 Button("150%") { model.setZoom(1.5) }
                 Button("200%") { model.setZoom(2) }

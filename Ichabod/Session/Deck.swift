@@ -97,6 +97,7 @@ final class TrackpadView: UIView, UIGestureRecognizerDelegate {
     private let scrollPan = UIPanGestureRecognizer()
     private let hold = UILongPressGestureRecognizer()
     private let pinch = UIPinchGestureRecognizer()
+    private let multiFinger = MultiFingerGestures()
 
     /// A two-finger gesture on the pad is either a scroll or a pinch-to-zoom; decide once.
     private enum TwoFingerMode { case undecided, scroll, zoom }
@@ -139,6 +140,8 @@ final class TrackpadView: UIView, UIGestureRecognizerDelegate {
             g.delegate = self
             pad.addGestureRecognizer(g)
         }
+        multiFinger.session = { [weak self] in self?.session }
+        multiFinger.install(on: pad)
     }
 
     required init?(coder: NSCoder) {
@@ -246,6 +249,7 @@ final class TrackpadView: UIView, UIGestureRecognizerDelegate {
         if twoFingerMode == .undecided, scrollTravel > 14 { twoFingerMode = .scroll }
         guard twoFingerMode == .scroll else { return }
         session?.scrollGesture(translation: t, began: g.state == .began)
+        if g.state == .ended { session?.startScrollMomentum(velocity: g.velocity(in: pad)) }
     }
 
     /// Pinch on the pad zooms the desktop around the pointer (handy in laptop mode).
@@ -254,6 +258,10 @@ final class TrackpadView: UIView, UIGestureRecognizerDelegate {
         case .began:
             pinchScale = 1
         case .changed:
+            guard g.numberOfTouches == 2 else {
+                g.scale = 1
+                return
+            }
             pinchScale *= g.scale
             if twoFingerMode == .undecided, abs(log(pinchScale)) > 0.12 {
                 twoFingerMode = .zoom
