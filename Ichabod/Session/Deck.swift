@@ -22,7 +22,7 @@ struct DeckView: View {
             VStack(spacing: spacing) {
                 PCKeyboardRepresentable(model: model)
                     .frame(height: keyboardHeight)
-                TrackpadRepresentable(model: model)
+                TrackpadRepresentable(model: model, bottomInset: bottom)
                     .overlay(alignment: .topTrailing) {
                         Button {
                             model.setLaptopMode(false)
@@ -38,7 +38,7 @@ struct DeckView: View {
             }
             .padding(.horizontal, side)
             .padding(.top, top)
-            .padding(.bottom, bottom)
+            // No bottom padding: the trackpad buttons run to the bottom edge of the screen.
         }
         .background(Color(white: 0.09))
         .overlay(alignment: .top) {
@@ -66,12 +66,18 @@ struct PCKeyboardRepresentable: UIViewRepresentable {
 
 struct TrackpadRepresentable: UIViewRepresentable {
     let model: SessionModel
+    /// Space below the buttons' visible area (home indicator); the buttons extend through it.
+    var bottomInset: CGFloat = 0
 
     func makeUIView(context: Context) -> TrackpadView {
-        TrackpadView(session: model)
+        let view = TrackpadView(session: model)
+        view.bottomInset = bottomInset
+        return view
     }
 
-    func updateUIView(_ uiView: TrackpadView, context: Context) {}
+    func updateUIView(_ uiView: TrackpadView, context: Context) {
+        uiView.bottomInset = bottomInset
+    }
 
     static func dismantleUIView(_ uiView: TrackpadView, coordinator: ()) {
         uiView.releaseButtons()
@@ -88,6 +94,10 @@ final class TrackpadView: UIView, UIGestureRecognizerDelegate {
     private let pad = UIView()
     private let leftButton = UIView()
     private let rightButton = UIView()
+    /// The buttons run to the bottom edge; this much of them sits in the home-indicator area.
+    var bottomInset: CGFloat = 0 {
+        didSet { if bottomInset != oldValue { setNeedsLayout() } }
+    }
     private var lastHoldLocation: CGPoint?
     private var buttonTouches: [ObjectIdentifier: UInt8] = [:]
 
@@ -123,6 +133,9 @@ final class TrackpadView: UIView, UIGestureRecognizerDelegate {
         rightButton.backgroundColor = UIColor(white: 0.22, alpha: 1)
         leftButton.isUserInteractionEnabled = false
         rightButton.isUserInteractionEnabled = false
+        for b in [leftButton, rightButton] {
+            b.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+        }
 
         tap.addTarget(self, action: #selector(handleTap(_:)))
         twoFingerTap.numberOfTouchesRequired = 2
@@ -150,7 +163,7 @@ final class TrackpadView: UIView, UIGestureRecognizerDelegate {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let buttonHeight = min(52, max(36, bounds.height * 0.2))
+        let buttonHeight = min(52, max(36, (bounds.height - bottomInset) * 0.2)) + bottomInset
         let spacing: CGFloat = 6
         pad.frame = CGRect(x: 0, y: 0, width: bounds.width, height: bounds.height - buttonHeight - spacing)
         let half = (bounds.width - spacing) / 2
