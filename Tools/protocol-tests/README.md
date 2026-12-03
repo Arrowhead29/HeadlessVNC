@@ -1,6 +1,6 @@
 # Protocol tests
 
-`mirror_client.py` is a line-by-line Python port of the Swift RFB core (`Ichabod/RFB`).
+`mirror_client.py` is a line-by-line Python port of the Swift RFB core (`Headless/RFB`).
 `run_tests.py` connects it to a real TigerVNC server and checks every decoded frame
 pixel-for-pixel against an X11 screenshot.
 
@@ -13,5 +13,5 @@ export DISPLAY=:1
 xsetroot -solid "#335577"; xdotool mousemove 1265 785
 display -geometry +40+30 photo.png & display -geometry +680+200 ui.png &
 python3 run_tests.py        # Raw, RRE, Hextile, ZRLE, Tight, Tight+JPEG
-python3 des_check.py ../../Ichabod/RFB/DES.swift
+python3 des_check.py ../../Headless/RFB/DES.swift
 ```

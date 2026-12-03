@@ -1,4 +1,4 @@
-# Ichabod
+# Headless
 
 A native iPhone/iPad VNC remote desktop app (SwiftUI + UIKit + Metal), built around
 Windows PCs running TightVNC or UltraVNC. It needs iOS 17+ and uses no third-party packages.
@@ -23,7 +23,7 @@ pick up jobs from public repositories.
    Identifiers → +*. Choose *App IDs → App*, select *Explicit*, and enter `app.ichabod.ios`.
 2. **Create the app record.** On appstoreconnect.apple.com, go to *Apps → + → New App*.
    Choose iOS, pick that bundle ID, and enter any SKU. The name has to be unique on the
-   App Store, so use something like "Ichabod VNC" if "Ichabod" is taken.
+   App Store, so use something like "Headless VNC" if "Headless" is taken.
 3. **Create an API key.** In App Store Connect, go to *Users and Access → Integrations →
    App Store Connect API → +*. Give it **Admin** access and download the `.p8` file (you can
    only download it once). Note the **Key ID** and the **Issuer ID**.
@@ -53,7 +53,7 @@ build for free.
 
 ### With a Mac (optional)
 
-Open `Ichabod.xcodeproj` in Xcode 16+, set your Team under *Signing & Capabilities*,
+Open `Headless.xcodeproj` in Xcode 16+, set your Team under *Signing & Capabilities*,
 and run it on your iPhone.
 
 ### First launch
@@ -66,7 +66,7 @@ iOS asks for **Local Network** access. Allow it, then tap *Reconnect*.
 2. TightVNC Server → *Configuration* → *Server* tab: set a **primary password**
    (VNC passwords use at most 8 characters).
 3. Allow TightVNC through Windows Firewall on **Private** networks (TCP 5900).
-4. In Ichabod tap **+ → Scan Network**, or add the PC by IP address.
+4. In Headless tap **+ → Scan Network**, or add the PC by IP address.
 
 UltraVNC works too. Use the standard VNC password and *not* MS-Logon. RealVNC Server
 only works if it's set to "VNC password" authentication with encryption set to *Prefer off*.
@@ -98,7 +98,7 @@ iPhone, then add the PC by its Tailscale IP (100.x.y.z). You won't need to forwa
 ## Project layout
 
 ```
-Ichabod/
+Headless/
   App/          App entry + settings keys
   RFB/          Protocol core: stream, client, DES auth, zlib, decoders, keysyms
   Session/      Session model, Metal view + shaders, gestures, keyboards, toolbar

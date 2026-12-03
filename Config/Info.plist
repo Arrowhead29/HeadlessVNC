@@ -5,10 +5,14 @@
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Ichabod connects to computers on your network and can scan it to find VNC servers.</string>
+	<string>Headless connects to computers on your network, can scan it to find VNC servers, and can wake them from sleep.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_rfb._tcp</string>
+	</array>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
 	</array>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
