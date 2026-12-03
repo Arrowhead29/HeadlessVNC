@@ -26,16 +26,18 @@ struct DeckView: View {
                     .frame(height: keyboardHeight)
                 TrackpadRepresentable(model: model, bottomInset: max(0, bottom - side))
                     .overlay(alignment: .topTrailing) {
-                        Button {
-                            model.setLaptopMode(false)
-                        } label: {
-                            Image(systemName: "chevron.down.circle.fill")
-                                .font(.title3)
-                                .symbolRenderingMode(.hierarchical)
-                                .foregroundStyle(.white.opacity(0.7))
-                                .padding(8)
+                        if model.showsDesktopOnPhone {
+                            Button {
+                                model.setLaptopMode(false)
+                            } label: {
+                                Image(systemName: "chevron.down.circle.fill")
+                                    .font(.title3)
+                                    .symbolRenderingMode(.hierarchical)
+                                    .foregroundStyle(.white.opacity(0.7))
+                                    .padding(8)
+                            }
+                            .accessibilityLabel("Close laptop mode")
                         }
-                        .accessibilityLabel("Close laptop mode")
                     }
             }
             .padding(.horizontal, side)

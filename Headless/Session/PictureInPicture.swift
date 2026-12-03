@@ -96,8 +96,9 @@ final class PictureInPicture: NSObject {
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
-    func updateAutomaticStart() {
-        controller?.canStartPictureInPictureAutomaticallyFromInline = AppSettings.autoPictureInPicture
+    /// Off while a TV shows the PC (a floating window on the iPhone would just get in the way).
+    func updateAutomaticStart(onTV: Bool = false) {
+        controller?.canStartPictureInPictureAutomaticallyFromInline = AppSettings.autoPictureInPicture && !onTV
     }
 
     var isPossible: Bool { controller?.isPictureInPicturePossible ?? false }

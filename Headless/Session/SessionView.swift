@@ -17,18 +17,37 @@ struct SessionView: View {
                 let laptopPose = (hingePartiallyOpen == true && creaseIsHorizontal)
                     || (hingePartiallyOpen == nil && fold?.isActive == true && creaseIsHorizontal)
                 let split = Self.split(height: geo.size.height, crease: creaseIsHorizontal ? fold?.frame : nil)
+                // On a TV: the iPhone is just the keyboard and trackpad. Folded like a laptop, the
+                // top half shows what's on the TV and the bottom half is the deck; otherwise a slim
+                // header sits above a full-height deck.
+                let onTV = !model.showsDesktopOnPhone
+                let tvSplit = onTV && laptopPose && fold != nil
+                let topHeight = onTV
+                    ? (tvSplit ? split.top : insets.top + 100)
+                    : (model.laptopMode ? split.top : geo.size.height)
                 VStack(spacing: 0) {
-                    screenArea(topInset: insets.top)
-                        .frame(height: model.laptopMode ? split.top : geo.size.height)
+                    screenArea(topInset: insets.top, onTV: onTV, roomy: tvSplit)
+                        .frame(height: topHeight)
                         .clipped()
-                    if model.laptopMode {
-                        Color.black.frame(height: split.gap)
+                    if onTV || model.laptopMode {
+                        if !onTV || tvSplit {
+                            Color.black.frame(height: split.gap)
+                        }
                         DeckView(model: model, bottomInset: insets.bottom)
-                            .frame(height: split.bottom)
+                            .frame(height: max(0, geo.size.height - topHeight - (!onTV || tvSplit ? split.gap : 0)))
                             .transition(.asymmetric(
                                 insertion: .move(edge: .bottom).combined(with: .opacity),
                                 removal: .move(edge: .bottom).combined(with: .opacity)
                             ))
+                    }
+                }
+                .overlay(alignment: .topLeading) {
+                    if model.showStats, model.phase == .connected {
+                        ConnectionStatsView(stats: model.stats)
+                            .padding(.top, insets.top + (model.toolbarCollapsed ? 40 : 52))
+                            .padding(.leading, 12)
+                            .onTapGesture { model.setShowStats(false) }
+                            .transition(.opacity.combined(with: .scale(scale: 0.95, anchor: .topLeading)))
                     }
                 }
                 .onAppear { model.applyLaptopPose(laptopPose) }
@@ -40,6 +59,12 @@ struct SessionView: View {
         .background(Color.black.ignoresSafeArea())
         .animation(.snappy, value: model.phase)
         .animation(.snappy, value: model.laptopMode)
+        .animation(.snappy, value: model.showStats)
+        .sheet(isPresented: $model.showTVHelp) {
+            TVHelpView()
+                .presentationDetents([.medium, .large])
+                .preferredColorScheme(nil)
+        }
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
         .defersSystemGestures(on: .all)
@@ -104,11 +129,17 @@ struct SessionView: View {
         return (top, 0, height - top)
     }
 
-    /// Remote desktop plus its floating toolbar and status overlays.
-    private func screenArea(topInset: CGFloat) -> some View {
+    /// Remote desktop plus its floating toolbar and status overlays. On a TV, the desktop stays
+    /// in place (it handles the hardware keyboard) but is covered by what's-on-the-TV panel.
+    private func screenArea(topInset: CGFloat, onTV: Bool, roomy: Bool) -> some View {
         ZStack(alignment: .top) {
             Color.black
             RemoteScreenRepresentable(model: model)
+            if onTV {
+                TVStatusPanel(name: model.externalDisplayName, computer: model.host.displayName, roomy: roomy,
+                              topInset: topInset)
+                    .transition(.opacity)
+            }
             if model.phase == .connected {
                 SessionToolbar(model: model, onDisconnect: close)
                     .padding(.top, topInset + 4)
@@ -116,29 +147,6 @@ struct SessionView: View {
             }
             statusOverlay
         }
-        .overlay(alignment: .topLeading) {
-            if model.showStats, model.phase == .connected {
-                ConnectionStatsView(stats: model.stats)
-                    .padding(.top, topInset + (model.toolbarCollapsed ? 40 : 52))
-                    .padding(.leading, 12)
-                    .onTapGesture { model.setShowStats(false) }
-                    .transition(.opacity.combined(with: .scale(scale: 0.95, anchor: .topLeading)))
-            }
-        }
-        .overlay(alignment: .bottom) {
-            if model.externalDisplayActive, model.phase == .connected {
-                Label("Showing on External Display", systemImage: "display")
-                    .font(.footnote.weight(.medium))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .glassCapsule()
-                    .environment(\.colorScheme, .dark)
-                    .padding(.bottom, 10)
-                    .allowsHitTesting(false)
-                    .transition(.opacity)
-            }
-        }
-        .animation(.snappy, value: model.showStats)
         .animation(.snappy, value: model.externalDisplayActive)
     }
 
@@ -306,18 +314,20 @@ struct SessionToolbar: View {
             } else {
                 barButton("xmark", label: "Disconnect", action: onDisconnect)
                 divider
-                if !model.laptopMode {
-                    barButton(model.keyboardVisible ? "keyboard.chevron.compact.down" : "keyboard", label: "Keyboard") {
-                        model.keyboardVisible.toggle()
+                if model.showsDesktopOnPhone {
+                    if !model.laptopMode {
+                        barButton(model.keyboardVisible ? "keyboard.chevron.compact.down" : "keyboard", label: "Keyboard") {
+                            model.keyboardVisible.toggle()
+                        }
                     }
+                    Button {
+                        model.setLaptopMode(!model.laptopMode)
+                    } label: {
+                        icon("laptopcomputer")
+                            .foregroundStyle(model.laptopMode ? Color.accentColor : Color.primary)
+                    }
+                    .accessibilityLabel("Laptop mode")
                 }
-                Button {
-                    model.setLaptopMode(!model.laptopMode)
-                } label: {
-                    icon("laptopcomputer")
-                        .foregroundStyle(model.laptopMode ? Color.accentColor : Color.primary)
-                }
-                .accessibilityLabel("Laptop mode")
                 zoomMenu
                 barButton("folder", label: "Files") {
                     model.showFiles = true
@@ -340,8 +350,10 @@ struct SessionToolbar: View {
     private var zoomMenu: some View {
         Menu {
             Button("Fit to Screen", systemImage: "arrow.down.right.and.arrow.up.left") { model.fitToScreen() }
-            Toggle(isOn: Binding(get: { model.fillScreen }, set: { model.setFillScreen($0) })) {
-                Label("Fill Screen", systemImage: "rectangle.expand.vertical")
+            if model.showsDesktopOnPhone {
+                Toggle(isOn: Binding(get: { model.fillScreen }, set: { model.setFillScreen($0) })) {
+                    Label("Fill Screen", systemImage: "rectangle.expand.vertical")
+                }
             }
             Section("Zoom Around Pointer") {
                 Button("150%") { model.setZoom(1.5) }
@@ -397,8 +409,11 @@ struct SessionToolbar: View {
                 .pickerStyle(.menu)
             }
             Section {
-                if PictureInPicture.isSupported {
-                    Button("Picture in Picture", systemImage: "pip.enter") { model.startPictureInPicture() }
+                if model.showsDesktopOnPhone {
+                    Button("Show on TV\u{2026}", systemImage: "airplay.video") { model.showTVHelp = true }
+                    if PictureInPicture.isSupported {
+                        Button("Picture in Picture", systemImage: "pip.enter") { model.startPictureInPicture() }
+                    }
                 }
                 Toggle(isOn: Binding(get: { model.showStats }, set: { model.setShowStats($0) })) {
                     Label("Connection Stats", systemImage: "gauge.with.dots.needle.33percent")
@@ -493,5 +508,116 @@ struct ConnectionStatsView: View {
         let bits = bytesPerSecond * 8
         if bits >= 1_000_000 { return String(format: "%.1f Mbps", bits / 1_000_000) }
         return String(format: "%.0f kbps", bits / 1_000)
+    }
+}
+
+// MARK: - TV
+
+/// Covers the iPhone's copy of the desktop while a TV shows it.
+private struct TVStatusPanel: View {
+    let name: String?
+    let computer: String
+    /// Half the screen (folded like a laptop) rather than a slim header.
+    let roomy: Bool
+    let topInset: CGFloat
+
+    private var title: String { name.map { "Showing on \($0)" } ?? "Showing on Your TV" }
+
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [Color(white: 0.13), Color(white: 0.07)], startPoint: .top, endPoint: .bottom)
+            if roomy {
+                VStack(spacing: 12) {
+                    Image(systemName: "tv.inset.filled")
+                        .font(.system(size: 52, weight: .light))
+                        .foregroundStyle(Palette.ember)
+                        .symbolEffect(.pulse, options: .repeating.speed(0.4))
+                    Text(title)
+                        .font(.title3.weight(.semibold))
+                    Text("\(computer) is on the big screen. Type and point with the keyboard and trackpad below.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 320)
+                }
+                .padding(.top, topInset + 64)
+                .padding(.horizontal, 24)
+            } else {
+                VStack {
+                    Spacer()
+                    Label(title, systemImage: "tv.inset.filled")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .labelStyle(TintedIconLabelStyle())
+                        .padding(.bottom, 12)
+                }
+            }
+        }
+        .contentShape(Rectangle())
+        .environment(\.colorScheme, .dark)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct TintedIconLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 6) {
+            configuration.icon.foregroundStyle(Palette.ember)
+            configuration.title
+        }
+    }
+}
+
+/// How to put the PC on a TV with AirPlay.
+struct TVHelpView: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    Image(systemName: "airplay.video")
+                        .font(.system(size: 44, weight: .light))
+                        .foregroundStyle(Palette.ember)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 8)
+                    Text("Your PC fills the TV, and this iPhone becomes its keyboard and trackpad.")
+                        .font(.body)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity)
+                    VStack(alignment: .leading, spacing: 16) {
+                        step(1, "Open Control Center", "Swipe down from the top-right corner of the screen.")
+                        step(2, "Tap Screen Mirroring", "The button with two overlapping rectangles.")
+                        step(3, "Choose your TV", "An Apple TV or an AirPlay-compatible TV on the same Wi-Fi.")
+                    }
+                    Label("A USB-C to HDMI adapter works too. Just plug it in.", systemImage: "cable.connector")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(24)
+            }
+            .navigationTitle("Show on TV")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func step(_ number: Int, _ title: String, _ detail: String) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            Text("\(number)")
+                .font(.headline)
+                .foregroundStyle(.white)
+                .frame(width: 30, height: 30)
+                .background(Circle().fill(Palette.ember))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.headline)
+                Text(detail).font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
     }
 }

@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Observation
 import SwiftUI
@@ -47,7 +48,10 @@ final class SessionModel: Identifiable {
     @ObservationIgnored private let mouse = HardwareMouse()
     @ObservationIgnored private(set) weak var externalScreen: RemoteScreenView?
     @ObservationIgnored private var lastCursor: RemoteCursor?
-    @ObservationIgnored private var laptopModeForDisplay = false
+    /// The TV or display the PC is showing on, like "Living Room" (AirPlay), if known.
+    private(set) var externalDisplayName: String?
+    /// How to start AirPlay Screen Mirroring.
+    var showTVHelp = false
     @ObservationIgnored private var lastHardwareButtonTime: CFTimeInterval = 0
     /// While waking the PC: keep retrying the connection until this time.
     @ObservationIgnored private var wakeDeadline: CFTimeInterval?
@@ -224,22 +228,50 @@ final class SessionModel: Identifiable {
 
     // MARK: External display
 
-    /// A monitor or TV connected or disconnected. Laptop mode turns on so the iPhone becomes
-    /// the keyboard and trackpad, and off again afterwards if we turned it on.
+    /// A TV (AirPlay Screen Mirroring) or monitor connected or disconnected. While connected,
+    /// the PC shows only there and the iPhone becomes its keyboard and trackpad.
     func externalDisplayChanged(connected: Bool) {
         guard connected != externalDisplayActive else { return }
-        externalDisplayActive = connected
+        withAnimation(.spring(duration: 0.45, bounce: 0.12)) { externalDisplayActive = connected }
+        pictureInPicture.updateAutomaticStart(onTV: connected)
         if connected {
-            if !laptopMode {
-                withAnimation(.spring(duration: 0.45, bounce: 0.12)) { laptopMode = true }
-                laptopModeForDisplay = true
-                keyboardVisible = false
+            keyboardVisible = false
+            showTVHelp = false
+            externalDisplayName = Self.currentDisplayName()
+            // The AirPlay route can take a moment to show up.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                guard let self, self.externalDisplayActive else { return }
+                self.externalDisplayName = Self.currentDisplayName() ?? self.externalDisplayName
             }
             Haptics.success()
-        } else if laptopModeForDisplay {
-            laptopModeForDisplay = false
-            withAnimation(.spring(duration: 0.45, bounce: 0.12)) { laptopMode = false }
+        } else {
+            externalDisplayName = nil
+            screen?.setNeedsDisplay()
         }
+    }
+
+    private static func currentDisplayName() -> String? {
+        let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
+        if let airPlay = outputs.first(where: { $0.portType == .airPlay }) { return airPlay.portName }
+        return nil
+    }
+
+    /// False while a TV or monitor shows the PC: the iPhone shows only the keyboard and trackpad.
+    var showsDesktopOnPhone: Bool { !(externalDisplayActive && phase == .connected) }
+
+    /// The screen the user is looking at: zoom and "keep the pointer in view" apply to it.
+    var displayScreen: RemoteScreenView? {
+        showsDesktopOnPhone ? screen : (externalScreen ?? screen)
+    }
+
+    /// Desktop scale used to turn finger travel on the trackpad into pointer movement.
+    private var trackpadScale: CGFloat {
+        if !showsDesktopOnPhone, let width = canvas?.bounds.width, width > 0, let client {
+            // As if the desktop were fitted to the iPhone's width, slower when zoomed in on the TV.
+            let regionWidth = selectedRegion?.width ?? CGFloat(client.framebuffer.width)
+            if regionWidth > 0 { return width / regionWidth * (externalScreen?.zoomLevel ?? 1) }
+        }
+        return screen?.scale ?? 1
     }
 
     func attachExternalScreen(_ view: RemoteScreenView) {
@@ -262,7 +294,7 @@ final class SessionModel: Identifiable {
         guard phase == .connected else { return }
         let factor = CGFloat(AppSettings.mouseSpeed)
         movePointer(to: CGPoint(x: pointer.x + delta.x * factor, y: pointer.y + delta.y * factor))
-        screen?.ensureVisible(framebufferPoint: pointer)
+        displayScreen?.ensureVisible(framebufferPoint: pointer)
     }
 
     // MARK: Connection stats
@@ -346,17 +378,17 @@ final class SessionModel: Identifiable {
     }
 
     func fitToScreen() {
-        screen?.resetZoom()
+        displayScreen?.resetZoom()
     }
 
     /// Zoom relative to "fit" (1 = whole desktop), centred on the pointer.
     func setZoom(_ level: CGFloat) {
-        screen?.setZoom(level, centeredOn: pointer)
+        displayScreen?.setZoom(level, centeredOn: pointer)
     }
 
     /// Pinch on the laptop-mode trackpad: zoom the desktop around the pointer.
     func zoomAroundPointer(by factor: CGFloat) {
-        guard let screen else { return }
+        guard let screen = displayScreen else { return }
         screen.zoom(by: factor, around: screen.viewPoint(fromFramebuffer: pointer))
         screen.ensureVisible(framebufferPoint: pointer)
     }
@@ -371,7 +403,7 @@ final class SessionModel: Identifiable {
 
     /// Toggle between the current view and 2× around the pointer (three-finger double-tap).
     func toggleQuickZoom() {
-        guard let screen else { return }
+        guard let screen = displayScreen else { return }
         if screen.zoomLevel > 1.05 {
             screen.setZoom(1, centeredOn: pointer)
         } else {
@@ -419,7 +451,6 @@ final class SessionModel: Identifiable {
             laptopMode = on
         }
         laptopModeIsAutomatic = false
-        laptopModeForDisplay = false
         if on { keyboardVisible = false }
         UserDefaults.standard.set(on, forKey: AppSettings.laptopModeKey)
         Haptics.tap()
@@ -524,12 +555,12 @@ final class SessionModel: Identifiable {
     /// Trackpad-style relative movement: a finger moving across the glass moves the pointer the
     /// same visual distance on the desktop, with acceleration for fast swipes.
     func movePointerRelative(by delta: CGPoint, velocity: CGPoint) {
-        guard let screen else { return }
+        guard screen != nil else { return }
         let speed = hypot(velocity.x, velocity.y)
         let acceleration = 1 + min(speed / 1400, 1.5)
-        let factor = CGFloat(AppSettings.trackpadSpeed) * acceleration / max(screen.scale, 0.01)
+        let factor = CGFloat(AppSettings.trackpadSpeed) * acceleration / max(trackpadScale, 0.01)
         movePointer(to: CGPoint(x: pointer.x + delta.x * factor, y: pointer.y + delta.y * factor))
-        screen.ensureVisible(framebufferPoint: pointer)
+        displayScreen?.ensureVisible(framebufferPoint: pointer)
     }
 
     /// Two-finger scroll: turns finger travel (points) into wheel notches.
@@ -726,7 +757,8 @@ extension SessionModel: RFBClientDelegate {
             self.redrawLock.lock()
             self.redrawPending = false
             self.redrawLock.unlock()
-            self.screen?.setNeedsDisplay()
+            // While a TV shows the PC, the iPhone's copy is hidden: skip drawing it.
+            if self.showsDesktopOnPhone { self.screen?.setNeedsDisplay() }
             self.externalScreen?.setNeedsDisplay()
         }
     }
@@ -750,7 +782,7 @@ extension SessionModel: RFBClientDelegate {
             guard p != self.pointer else { return }
             self.pointer = p
             self.screen?.cursorPosition = p
-            self.screen?.ensureVisible(framebufferPoint: p)
+            self.displayScreen?.ensureVisible(framebufferPoint: p)
         }
     }
 
