@@ -662,7 +662,7 @@ final class RFBClient {
         let samples = latencySamples.sorted()
         let encoding = lastEncoding
         lock.unlock()
-        let traffic = s?.traffic ?? (0, 0)
+        let traffic: (received: UInt64, sent: UInt64) = s?.traffic ?? (received: 0, sent: 0)
         return Stats(
             updates: updates,
             bytesReceived: traffic.received,
