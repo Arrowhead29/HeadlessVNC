@@ -29,11 +29,16 @@ struct Host: Identifiable, Codable, Hashable {
     var awayPort: Int?
     /// The PC's network adapter address (AA:BB:CC:DD:EE:FF), for Wake on LAN.
     var macAddress: String
+    /// A Mac's account name, for signing in to its built-in Screen Sharing.
+    var username: String
+    /// PC or Mac (learned on the first connection).
+    var kind: ComputerKind
 
     init(id: UUID = UUID(), name: String = "", address: String = "", port: Int = 5900,
          rememberPassword: Bool = true, quality: StreamQuality = .balanced,
          inputMode: InputMode = .trackpad, commandSendsControl: Bool = true, lastConnected: Date? = nil,
-         awayAddress: String = "", awayPort: Int? = nil, macAddress: String = "") {
+         awayAddress: String = "", awayPort: Int? = nil, macAddress: String = "",
+         username: String = "", kind: ComputerKind = .pc) {
         self.id = id
         self.name = name
         self.address = address
@@ -46,11 +51,13 @@ struct Host: Identifiable, Codable, Hashable {
         self.awayAddress = awayAddress
         self.awayPort = awayPort
         self.macAddress = macAddress
+        self.username = username
+        self.kind = kind
     }
 
     enum CodingKeys: String, CodingKey {
         case id, name, address, port, rememberPassword, quality, inputMode, commandSendsControl, lastConnected
-        case awayAddress, awayPort, macAddress
+        case awayAddress, awayPort, macAddress, username, kind
     }
 
     init(from decoder: Decoder) throws {
@@ -67,7 +74,11 @@ struct Host: Identifiable, Codable, Hashable {
         awayAddress = try c.decodeIfPresent(String.self, forKey: .awayAddress) ?? ""
         awayPort = try c.decodeIfPresent(Int.self, forKey: .awayPort)
         macAddress = try c.decodeIfPresent(String.self, forKey: .macAddress) ?? ""
+        username = try c.decodeIfPresent(String.self, forKey: .username) ?? ""
+        kind = (try? c.decodeIfPresent(ComputerKind.self, forKey: .kind)) ?? .pc
     }
+
+    var isMac: Bool { kind == .mac }
 
     /// The MAC address as 6 bytes, if one is set and valid.
     var wakeMAC: [UInt8]? { WakeOnLAN.parseMAC(macAddress) }
@@ -196,9 +207,13 @@ final class HostStore {
         upsert(copy)
     }
 
-    func markConnected(_ id: UUID) {
+    /// After a successful connection: remember when, the Mac user name that worked, and whether
+    /// it's a Mac.
+    func markConnected(_ id: UUID, username: String? = nil, isMac: Bool? = nil) {
         guard let i = hosts.firstIndex(where: { $0.id == id }) else { return }
         hosts[i].lastConnected = Date()
+        if let username, !username.isEmpty { hosts[i].username = username }
+        if let isMac { hosts[i].kind = isMac ? .mac : .pc }
         save()
     }
 }
@@ -267,4 +282,8 @@ enum ThumbnailStore {
     static func removeAll() {
         try? FileManager.default.removeItem(at: directory)
     }
+}
+
+enum ComputerKind: String, Codable {
+    case pc, mac
 }

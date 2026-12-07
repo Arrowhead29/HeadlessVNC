@@ -63,9 +63,15 @@ final class SessionModel: Identifiable {
     @ObservationIgnored private(set) var files: FileTransferService?
     @ObservationIgnored weak var canvas: SessionCanvasView?
     @ObservationIgnored private var password: String?
+    /// A Mac's account name (its built-in Screen Sharing signs in with user name and password).
+    private(set) var username: String
+    /// The computer is a Mac: Mac key labels and shortcuts.
+    private(set) var isMac: Bool
+    /// The sign-in prompt also asks for a user name (Macs).
+    private(set) var asksForUsername = false
     private let persist: Bool
     @ObservationIgnored private var hasConnectedOnce = false
-    private let onConnected: (() -> Void)?
+    private let onConnected: ((_ username: String?, _ isMac: Bool) -> Void)?
     private let onSnapshot: ((CGImage) -> Void)?
 
     // Pointer state, in framebuffer pixels.
@@ -85,7 +91,10 @@ final class SessionModel: Identifiable {
     @ObservationIgnored private var redrawPending = false
     private let redrawLock = NSLock()
 
-    init(host: Host, persist: Bool, onConnected: (() -> Void)? = nil, onSnapshot: ((CGImage) -> Void)? = nil) {
+    init(host: Host, persist: Bool, onConnected: ((_ username: String?, _ isMac: Bool) -> Void)? = nil,
+         onSnapshot: ((CGImage) -> Void)? = nil) {
+        self.username = host.username
+        self.isMac = host.isMac
         self.host = host
         self.persist = persist
         self.inputMode = host.inputMode
@@ -146,6 +155,7 @@ final class SessionModel: Identifiable {
             password: password,
             quality: host.quality
         )
+        config.username = username.isEmpty ? nil : username
         if host.hasAwayAddress {
             config.alternates = [(host.awayAddress.trimmingCharacters(in: .whitespaces),
                                   UInt16(clamping: host.awayPort ?? host.port))]
@@ -363,6 +373,13 @@ final class SessionModel: Identifiable {
 
     func submitPassword(_ value: String) {
         password = value
+        connect()
+    }
+
+    /// Mac sign-in: user name and password. A blank user name uses the Mac's VNC password, if set.
+    func submitCredentials(username: String, password: String) {
+        self.username = username.trimmingCharacters(in: .whitespaces)
+        self.password = password
         connect()
     }
 
@@ -680,11 +697,14 @@ extension SessionModel: RFBClientDelegate {
                 self.phase = .connected
                 self.hasConnectedOnce = true
                 self.canTransferFiles = client.supportsFileTransfer
+                self.isMac = client.isMac
+                self.canvas?.applyComputerKind(isMac: client.isMac)
+                self.asksForUsername = false
                 if self.persist, self.host.rememberPassword, let pw = self.password,
                    Keychain.password(for: self.host.id) != pw {
                     Keychain.setPassword(pw, for: self.host.id)
                 }
-                self.onConnected?()
+                self.onConnected?(self.username.isEmpty ? nil : self.username, client.isMac)
                 Haptics.success()
             case .disconnected(let error):
                 guard let error else { return } // we closed it ourselves
@@ -692,9 +712,19 @@ extension SessionModel: RFBClientDelegate {
                 if let rfb = error as? RFBError {
                     switch rfb {
                     case .passwordRequired:
+                        self.asksForUsername = client.isMac
+                        self.isMac = client.isMac || self.isMac
+                        self.phase = .needsPassword(message: nil)
+                    case .accountRequired:
+                        self.asksForUsername = true
+                        self.isMac = true
                         self.phase = .needsPassword(message: nil)
                     case .authFailed(let reason):
-                        self.phase = .needsPassword(message: reason.isEmpty ? "That password didn't work." : reason)
+                        self.asksForUsername = client.isMac
+                        self.isMac = client.isMac || self.isMac
+                        self.phase = .needsPassword(message: reason.isEmpty
+                            ? (client.isMac ? "That user name or password didn\u{2019}t work." : "That password didn't work.")
+                            : reason)
                     case .connectionClosed where self.phase == .connected:
                         self.phase = .failed("The connection was closed by the computer.")
                     default:
@@ -714,7 +744,7 @@ extension SessionModel: RFBClientDelegate {
         guard let deadline = wakeDeadline else { return false }
         if let rfb = error as? RFBError {
             switch rfb {
-            case .passwordRequired, .authFailed:
+            case .passwordRequired, .authFailed, .accountRequired:
                 wakeDeadline = nil
                 return false
             default:

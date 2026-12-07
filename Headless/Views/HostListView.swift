@@ -166,7 +166,7 @@ struct HostListView: View {
         session = SessionModel(
             host: host,
             persist: true,
-            onConnected: { store.markConnected(host.id) }
+            onConnected: { username, isMac in store.markConnected(host.id, username: username, isMac: isMac) }
         )
     }
 

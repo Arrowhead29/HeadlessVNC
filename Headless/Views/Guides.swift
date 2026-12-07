@@ -198,7 +198,7 @@ struct PCSetupGuideView: View {
         Group {
             if isWelcome {
                 GuidePage(title: "Welcome to Headless",
-                          subtitle: "Control your Windows PC from your iPhone.") {
+                          subtitle: "Control your Windows PC or Mac from your iPhone.") {
                     ComputerTile(symbolSize: 30)
                         .frame(width: 96, height: 64)
                         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -215,14 +215,21 @@ struct PCSetupGuideView: View {
                                 "Connect on your Wi-Fi, or from anywhere once your router is set up.")
                     }
                     skipAhead
+                    macNote
                 }
             } else {
                 GuidePage(symbol: "desktopcomputer", tint: .orange, title: "Set Up Your PC",
                           subtitle: "Headless connects through TightVNC, a free app that shares the PC\u{2019}s screen. You\u{2019}ll do these steps on the PC, and it takes about five minutes.") {
                     skipAhead
+                    macNote
                 }
             }
         }
+    }
+
+    private var macNote: some View {
+        GuideNote(symbol: "apple.logo", tint: .gray,
+                  text: "Using a Mac? There\u{2019}s nothing to install. On the Mac, turn on **Screen Sharing** in System Settings \u{2192} General \u{2192} Sharing. Then add the Mac in Headless and sign in with the user name and password you log in to it with.")
     }
 
     private var skipAhead: some View {

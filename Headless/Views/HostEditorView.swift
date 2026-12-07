@@ -36,6 +36,11 @@ struct HostEditorView: View {
                         .autocorrectionDisabled()
                     TextField("Port", text: $portText)
                         .keyboardType(.numberPad)
+                    Picker("Type", selection: $host.kind) {
+                        Text("PC").tag(ComputerKind.pc)
+                        Text("Mac").tag(ComputerKind.mac)
+                    }
+                    .pickerStyle(.segmented)
                 } header: {
                     Text("Computer")
                 } footer: {
@@ -75,13 +80,26 @@ struct HostEditorView: View {
                 }
 
                 Section {
-                    SecureField("VNC password", text: $password)
-                        .textContentType(.password)
+                    if host.isMac {
+                        TextField("Mac user name", text: $host.username)
+                            .textContentType(.username)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        SecureField("Mac password", text: $password)
+                            .textContentType(.password)
+                    } else {
+                        SecureField("VNC password", text: $password)
+                            .textContentType(.password)
+                    }
                     Toggle("Remember password", isOn: $host.rememberPassword)
                 } header: {
                     Text("Authentication")
                 } footer: {
-                    Text("Saved in the iOS Keychain on this device only. Classic VNC passwords use at most 8 characters.")
+                    if host.isMac {
+                        Text("The account you log in to this Mac with. On the Mac, turn on Screen Sharing in System Settings \u{2192} General \u{2192} Sharing. Nothing to install.")
+                    } else {
+                        Text("Saved in the iOS Keychain on this device only. Classic VNC passwords use at most 8 characters.")
+                    }
                 }
 
                 Section {
@@ -95,11 +113,15 @@ struct HostEditorView: View {
                             Label(mode.title, systemImage: mode.symbol).tag(mode)
                         }
                     }
-                    Toggle("⌘ on hardware keyboards sends Ctrl", isOn: $host.commandSendsControl)
+                    if !host.isMac {
+                        Toggle("⌘ on hardware keyboards sends Ctrl", isOn: $host.commandSendsControl)
+                    }
                 } header: {
                     Text("Display & Input")
                 } footer: {
-                    Text("Use Balanced or Low bandwidth when connecting away from home. With ⌘ → Ctrl on, ⌘C / ⌘V work like Ctrl+C / Ctrl+V on Windows.")
+                    Text(host.isMac
+                         ? "Use Balanced or Low bandwidth when connecting away from home."
+                         : "Use Balanced or Low bandwidth when connecting away from home. With ⌘ → Ctrl on, ⌘C / ⌘V work like Ctrl+C / Ctrl+V on Windows.")
                 }
             }
             .sheet(isPresented: $showAwayGuide) {
@@ -131,6 +153,7 @@ struct HostEditorView: View {
         let port = parsed.port ?? Int(portText.trimmingCharacters(in: .whitespaces)) ?? 5900
         host.port = min(max(port, 1), 65535)
         host.name = host.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        host.username = host.username.trimmingCharacters(in: .whitespaces)
         if let mac = host.wakeMAC {
             host.macAddress = WakeOnLAN.format(mac)
         } else {

@@ -265,8 +265,29 @@ final class ExtraKeysBar: UIInputView {
         return button
     }
 
+    /// Mac labels: ⌘ for the Windows key, Option for Alt.
+    var isMac = false {
+        didSet {
+            guard isMac != oldValue else { return }
+            for (m, b) in modifierButtons {
+                var attr = AttributedString(title(for: m))
+                attr.font = .systemFont(ofSize: 15, weight: .medium)
+                b.configuration?.attributedTitle = attr
+            }
+        }
+    }
+
+    private func title(for m: Modifier) -> String {
+        guard isMac else { return m.title }
+        switch m {
+        case .alt: return "Option"
+        case .win: return "\u{2318}"
+        default: return m.title
+        }
+    }
+
     private func addModifier(_ m: Modifier) {
-        let b = makeButton(title: m.title)
+        let b = makeButton(title: title(for: m))
         b.addAction(UIAction { [weak self] _ in self?.cycle(m) }, for: .touchUpInside)
         modifierButtons[m] = b
         stack.addArrangedSubview(b)
@@ -431,7 +452,7 @@ final class SessionCanvasView: UIView {
         input.mode = session.inputMode
         input.install(on: screen)
 
-        hardwareKeyboard.commandSendsControl = session.host.commandSendsControl
+        applyComputerKind(isMac: session.isMac)
         hardwareKeyboard.sendKey = { [weak session] ks, down in session?.key(ks, down: down) }
         proxy.hardware = hardwareKeyboard
 
@@ -512,6 +533,15 @@ final class SessionCanvasView: UIView {
     override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
         let rest = hardwareKeyboard.ended(presses)
         if !rest.isEmpty { super.pressesCancelled(rest, with: event) }
+    }
+}
+
+extension SessionCanvasView {
+    /// Mac or PC: ⌘ on a hardware keyboard is the Mac's Command key (on a PC it can send Ctrl),
+    /// and the key bar's labels follow.
+    func applyComputerKind(isMac: Bool) {
+        hardwareKeyboard.commandSendsControl = (session?.host.commandSendsControl ?? true) && !isMac
+        proxy.bar.isMac = isMac
     }
 }
 

@@ -12,6 +12,8 @@ enum RFBError: LocalizedError, Equatable {
     case serverRefused(String)
     case noSupportedSecurity([UInt8])
     case passwordRequired
+    /// A Mac: sign in with its user name and password.
+    case accountRequired
     case authFailed(String)
     case protocolError(String)
 
@@ -35,6 +37,8 @@ enum RFBError: LocalizedError, Equatable {
                 + "Set the server to use plain VNC password authentication with encryption off or \"prefer off\"."
         case .passwordRequired:
             return "This computer requires a password."
+        case .accountRequired:
+            return "Sign in with this Mac\u{2019}s user name and password."
         case .authFailed(let reason):
             return reason.isEmpty ? "Authentication failed. Check the password." : reason
         case .protocolError(let detail):

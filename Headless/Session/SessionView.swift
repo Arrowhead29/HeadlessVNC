@@ -5,6 +5,7 @@ struct SessionView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State var model: SessionModel
     @State private var passwordInput = ""
+    @State private var usernameInput = ""
     /// iPhone Duo hinge: true = partially open, false = closed/flat, nil = no hinge (or unknown).
     @State private var hingePartiallyOpen: Bool?
 
@@ -95,12 +96,24 @@ struct SessionView: View {
                 .frame(width: 0, height: 0)
                 .allowsHitTesting(false)
         }
+        .onChange(of: model.asksForUsername) { _, asks in
+            if asks, usernameInput.isEmpty { usernameInput = model.username }
+        }
         .alert(passwordTitle, isPresented: passwordPromptShown) {
+            if model.asksForUsername {
+                TextField("User Name", text: $usernameInput)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+            }
             SecureField("Password", text: $passwordInput)
             Button("Connect") {
                 let pw = passwordInput
                 passwordInput = ""
-                model.submitPassword(pw)
+                if model.asksForUsername {
+                    model.submitCredentials(username: usernameInput, password: pw)
+                } else {
+                    model.submitPassword(pw)
+                }
             }
             Button("Cancel", role: .cancel) { close() }
         } message: {
@@ -165,11 +178,12 @@ struct SessionView: View {
     }
 
     private var passwordTitle: String {
-        "Password for \(model.host.displayName)"
+        model.asksForUsername ? "Sign In to \(model.host.displayName)" : "Password for \(model.host.displayName)"
     }
 
     private var passwordMessage: String {
         if case .needsPassword(let message?) = model.phase { return message }
+        if model.asksForUsername { return "Use the user name and password you log in to this Mac with." }
         return "Enter the VNC password set in the server on that computer."
     }
 
@@ -368,6 +382,37 @@ struct SessionToolbar: View {
 
     private var specialKeysMenu: some View {
         Menu {
+            if model.isMac {
+                macKeys
+            } else {
+                pcKeys
+            }
+        } label: {
+            icon("command")
+        }
+        .accessibilityLabel("Special keys")
+    }
+
+    private var command: UInt32 { KeySym.superL }
+    private var option: UInt32 { KeySym.altL }
+
+    @ViewBuilder
+    private var macKeys: some View {
+        Section {
+            Button("Spotlight", systemImage: "magnifyingglass") { model.sendCombo([command, KeySym.forScalar(" ")]) }
+            Button("Switch Apps", systemImage: "rectangle.on.rectangle") { model.sendCombo([command, KeySym.tab]) }
+            Button("Mission Control", systemImage: "rectangle.3.group") { model.sendCombo([KeySym.controlL, KeySym.up]) }
+            Button("Force Quit\u{2026}", systemImage: "exclamationmark.octagon") { model.sendCombo([command, option, KeySym.escape]) }
+        }
+        Section {
+            Button("Close Window", systemImage: "xmark.rectangle") { model.sendCombo([command, UInt32(UInt8(ascii: "w"))]) }
+            Button("Screenshot", systemImage: "camera.viewfinder") { model.sendCombo([command, KeySym.shiftL, UInt32(UInt8(ascii: "3"))]) }
+            Button("Lock Screen", systemImage: "lock") { model.sendCombo([KeySym.controlL, command, UInt32(UInt8(ascii: "q"))]) }
+        }
+    }
+
+    @ViewBuilder
+    private var pcKeys: some View {
             Section {
                 Button("Ctrl + Alt + Del") { model.sendCombo([KeySym.controlL, KeySym.altL, KeySym.delete]) }
                 Button("Task Manager", systemImage: "chart.bar.doc.horizontal") { model.sendCombo([KeySym.controlL, KeySym.shiftL, KeySym.escape]) }
@@ -381,10 +426,6 @@ struct SessionToolbar: View {
                 Button("Print Screen", systemImage: "camera.viewfinder") { model.tapKey(KeySym.printScreen) }
                 Button("Toggle HDR", systemImage: "sun.max") { model.sendCombo([KeySym.superL, KeySym.altL, UInt32(UInt8(ascii: "b"))]) }
             }
-        } label: {
-            icon("command")
-        }
-        .accessibilityLabel("Special keys")
     }
 
     private var moreMenu: some View {

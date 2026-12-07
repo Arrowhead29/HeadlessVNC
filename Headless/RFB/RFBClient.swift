@@ -22,6 +22,8 @@ final class RFBClient {
         var host: String
         var port: UInt16
         var password: String?
+        /// A Mac's account name, for its built-in Screen Sharing.
+        var username: String?
         var quality: StreamQuality
         var shared = true
         /// Tried in order if `host` can't be reached (e.g. the home router's public address).
@@ -53,6 +55,14 @@ final class RFBClient {
     private let lock = NSLock()
     private var _supportsFileTransfer = false
     private var _connectionInfo = ""
+    private var _isMac = false
+
+    /// The server is a Mac's built-in Screen Sharing.
+    var isMac: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return _isMac
+    }
     private var _capabilitySummary = ""
     /// Security types the server offered, and whether we're mid-way through TightVNC's
     /// own negotiation (so a failure there can fall back to plain VNC authentication).
@@ -211,7 +221,7 @@ final class RFBClient {
     private static func canRetryWithoutTight(_ error: Error) -> Bool {
         guard let rfb = error as? RFBError else { return true }
         switch rfb {
-        case .authFailed, .passwordRequired: return false
+        case .authFailed, .passwordRequired, .accountRequired: return false
         default: return true
         }
     }
@@ -239,6 +249,8 @@ final class RFBClient {
             throw RFBError.unsupportedVersion(version)
         }
         send(Array("RFB 003.00\(minorUsed)\n".utf8))
+        // Apple's Screen Sharing announces itself as 3.889.
+        var isMac = major == 3 && minor == 889
 
         let securityType: UInt8
         if minorUsed == 3 {
@@ -250,12 +262,17 @@ final class RFBClient {
             if count == 0 { throw RFBError.serverRefused(try readReason(r)) }
             let offered = try r.bytes(count)
             offeredSecurityTypes = offered
+            if offered.contains(30) { isMac = true }
+            let hasUsername = !(config.username ?? "").isEmpty
             // Prefer TightVNC's own negotiation: it carries the extras (file transfer, cursor
-            // position) and still signs in with the normal VNC password.
+            // position) and still signs in with the normal VNC password. On a Mac, sign in with
+            // the Mac's account unless only a VNC password is set up.
             if offered.contains(16), !avoidTight {
                 securityType = 16
             } else if offered.contains(1) {
                 securityType = 1
+            } else if offered.contains(30), hasUsername || !offered.contains(2) {
+                securityType = 30
             } else if offered.contains(2) {
                 securityType = 2
             } else if offered.contains(16) {
@@ -266,6 +283,9 @@ final class RFBClient {
             send([securityType])
         }
 
+        lock.lock()
+        _isMac = isMac
+        lock.unlock()
         delegate?.rfbClient(self, didChangeState: .authenticating)
         var tightExtensions = false
         switch securityType {
@@ -278,6 +298,9 @@ final class RFBClient {
             tightExtensions = true
             negotiatingTight = true
             try tightSecurity(r, minor: minorUsed)
+        case 30:
+            try appleAuthenticate(r)
+            try readSecurityResult(r, minor: minorUsed)
         default:
             throw RFBError.noSupportedSecurity([securityType])
         }
@@ -298,6 +321,7 @@ final class RFBClient {
         case 16: info = "TightVNC sign-in"
         case 2: info = "Plain VNC password (TightVNC extras unavailable)"
         case 1: info = "No password"
+        case 30: info = "Mac account sign-in"
         default: info = "Security type \(securityType)"
         }
         lock.lock()
@@ -326,6 +350,24 @@ final class RFBClient {
         var reason = ""
         if minor >= 8 { reason = (try? readReason(r)) ?? "" }
         throw RFBError.authFailed(reason)
+    }
+
+    /// macOS Screen Sharing: sign in with the Mac's user name and password.
+    private func appleAuthenticate(_ r: RFBReader) throws {
+        let generator = try r.bytes(2)
+        let keyLength = Int(try r.u16())
+        guard keyLength >= 16, keyLength <= 1024 else { throw RFBError.protocolError("bad Mac sign-in key length") }
+        let prime = try r.bytes(keyLength)
+        let serverPublicKey = try r.bytes(keyLength)
+        guard let username = config.username, !username.isEmpty,
+              let password = config.password, !password.isEmpty else {
+            throw RFBError.accountRequired
+        }
+        guard let reply = AppleAuth.response(generator: generator, prime: prime, serverPublicKey: serverPublicKey,
+                                             username: username, password: password) else {
+            throw RFBError.protocolError("couldn\u{2019}t complete the Mac sign-in")
+        }
+        send(reply)
     }
 
     private func vncAuthenticate(_ r: RFBReader) throws {

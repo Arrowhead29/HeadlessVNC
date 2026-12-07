@@ -118,6 +118,23 @@ final class PCKeyboardView: UIView {
         didSet { if cursorMode != oldValue { refresh() } }
     }
 
+    /// Mac labels: ⌘ (Command) for the Windows key and ⌥ (Option) for Alt. They send the same keys.
+    var isMac = false {
+        didSet {
+            guard isMac != oldValue else { return }
+            for (r, row) in rows.enumerated() {
+                for (c, key) in row.enumerated() {
+                    guard case .modifier(let m) = key.kind else { continue }
+                    switch m {
+                    case .win: caps[r][c].title = isMac ? "\u{2318}" : "\u{229E}"
+                    case .alt: caps[r][c].title = isMac ? "\u{2325}" : "alt"
+                    default: break
+                    }
+                }
+            }
+        }
+    }
+
     override init(frame: CGRect) {
         rows = PCKeyboardView.layout()
         super.init(frame: frame)

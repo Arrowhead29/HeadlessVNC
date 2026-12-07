@@ -61,7 +61,9 @@ struct PCKeyboardRepresentable: UIViewRepresentable {
         return view
     }
 
-    func updateUIView(_ uiView: PCKeyboardView, context: Context) {}
+    func updateUIView(_ uiView: PCKeyboardView, context: Context) {
+        uiView.isMac = model.isMac
+    }
 
     static func dismantleUIView(_ uiView: PCKeyboardView, coordinator: ()) {
         uiView.releaseAll()
