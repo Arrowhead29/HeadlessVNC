@@ -18,6 +18,9 @@ struct SettingsView: View {
     @AppStorage(AppSettings.autoLaptopModeKey) private var autoLaptopMode = true
     @AppStorage(AppSettings.autoPictureInPictureKey) private var autoPictureInPicture = true
     @AppStorage(AppSettings.mouseSpeedKey) private var mouseSpeed = 1.0
+    @AppStorage(AppSettings.tvSendBoxKey) private var tvSendBox = true
+    @AppStorage(AppSettings.tvPointerKey) private var tvPointer = true
+    @AppStorage(AppSettings.tvShrinkKey) private var tvShrink = 0.0
 
     private var version: String {
         let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
@@ -84,6 +87,46 @@ struct SettingsView: View {
                     Text("iPhone Duo")
                 } footer: {
                     Text("Fold iPhone Duo like a laptop and your PC moves to the top half, with a PC keyboard and trackpad below. Lay it flat to go back to full screen.")
+                }
+
+                Section {
+                    Toggle(isOn: $tvSendBox) {
+                        Label {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("Type Then Send")
+                                Text("A box to type or dictate in, sent in one go").font(.caption).foregroundStyle(.secondary)
+                            }
+                        } icon: {
+                            SettingsIcon(symbol: "text.bubble.fill", color: .green)
+                        }
+                    }
+                    Toggle(isOn: $tvPointer) {
+                        Label {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("Easy-to-See Pointer")
+                                Text("Bigger, glows as it moves, hides when still").font(.caption).foregroundStyle(.secondary)
+                            }
+                        } icon: {
+                            SettingsIcon(symbol: "cursorarrow.rays", color: .orange)
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Label { Text("Shrink Picture") } icon: { SettingsIcon(symbol: "arrow.down.right.and.arrow.up.left", color: .indigo) }
+                            Spacer()
+                            Text(tvShrink < 0.005 ? "Off" : "\(Int((tvShrink * 100).rounded()))%")
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
+                        Slider(value: $tvShrink, in: 0...0.1, step: 0.01) {
+                            Text("Shrink Picture")
+                        }
+                    }
+                    .padding(.vertical, 4)
+                } header: {
+                    Text("TV")
+                } footer: {
+                    Text("For when your PC is on a TV through AirPlay Screen Mirroring or an adapter. If the TV cuts off the edges of the picture, like the taskbar, shrink it until everything fits.")
                 }
 
                 Section {

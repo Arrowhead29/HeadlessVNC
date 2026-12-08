@@ -52,6 +52,8 @@ final class SessionModel: Identifiable {
     private(set) var externalDisplayName: String?
     /// How to start AirPlay Screen Mirroring.
     var showTVHelp = false
+    /// The deck's PC keyboard is tucked away, so the whole deck is trackpad.
+    var deckKeyboardHidden = false
     @ObservationIgnored private var lastHardwareButtonTime: CFTimeInterval = 0
     /// While waking the PC: keep retrying the connection until this time.
     @ObservationIgnored private var wakeDeadline: CFTimeInterval?
@@ -287,6 +289,7 @@ final class SessionModel: Identifiable {
     func attachExternalScreen(_ view: RemoteScreenView) {
         externalScreen = view
         view.fillsScreen = false
+        view.pointerAssist = AppSettings.tvPointer
         if let client { view.attach(framebuffer: client.framebuffer) }
         view.setCursor(lastCursor)
         view.cursorPosition = pointer
@@ -635,6 +638,26 @@ final class SessionModel: Identifiable {
         for k in keys { key(k, down: true) }
         for k in keys.reversed() { key(k, down: false) }
         Haptics.tap()
+    }
+
+    /// Show or hide the deck's PC keyboard (laptop mode and TV mode).
+    func toggleDeckKeyboard() {
+        withAnimation(.spring(duration: 0.4, bounce: 0.1)) { deckKeyboardHidden.toggle() }
+        Haptics.tap()
+    }
+
+    /// Text typed or dictated in the send box, typed on the PC in one go.
+    func sendComposedText(_ text: String, pressEnter: Bool) {
+        guard phase == .connected else { return }
+        if !text.isEmpty { typeText(text) }
+        if pressEnter { tapKey(KeySym.returnKey) }
+    }
+
+    /// Give keyboard focus back to the session (so a hardware keyboard reaches the PC) after
+    /// typing in a text box.
+    func restoreKeyboardFocus() {
+        guard let canvas, canvas.window != nil, !canvas.isFirstResponder else { return }
+        _ = canvas.becomeFirstResponder()
     }
 
     func typeText(_ text: String, modifiers: [UInt32] = []) {

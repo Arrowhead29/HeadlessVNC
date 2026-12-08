@@ -328,12 +328,17 @@ struct SessionToolbar: View {
             } else {
                 barButton("xmark", label: "Disconnect", action: onDisconnect)
                 divider
-                if model.showsDesktopOnPhone {
-                    if !model.laptopMode {
-                        barButton(model.keyboardVisible ? "keyboard.chevron.compact.down" : "keyboard", label: "Keyboard") {
-                            model.keyboardVisible.toggle()
-                        }
+                if model.showsDesktopOnPhone && !model.laptopMode {
+                    barButton(model.keyboardVisible ? "keyboard.chevron.compact.down" : "keyboard", label: "Keyboard") {
+                        model.keyboardVisible.toggle()
                     }
+                } else {
+                    // Laptop mode and TV: show or hide the deck's keyboard (the rest is trackpad).
+                    barButton(model.deckKeyboardHidden ? "keyboard" : "keyboard.chevron.compact.down", label: "Keyboard") {
+                        model.toggleDeckKeyboard()
+                    }
+                }
+                if model.showsDesktopOnPhone {
                     Button {
                         model.setLaptopMode(!model.laptopMode)
                     } label: {

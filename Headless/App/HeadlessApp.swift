@@ -26,6 +26,9 @@ enum AppSettings {
     static let autoLaptopModeKey = "autoLaptopMode"
     static let autoPictureInPictureKey = "autoPictureInPicture"
     static let mouseSpeedKey = "mouseSpeed"
+    static let tvSendBoxKey = "tvSendBox"
+    static let tvPointerKey = "tvPointer"
+    static let tvShrinkKey = "tvShrink"
 
     private static func bool(_ key: String, default value: Bool) -> Bool {
         UserDefaults.standard.object(forKey: key) as? Bool ?? value
@@ -43,6 +46,12 @@ enum AppSettings {
     static var autoLaptopMode: Bool { bool(autoLaptopModeKey, default: true) }
     static var autoPictureInPicture: Bool { bool(autoPictureInPictureKey, default: true) }
     static var mouseSpeed: Double { double(mouseSpeedKey, default: 1.0) }
+    /// On a TV: a box for typing or dictating text and sending it in one go.
+    static var tvSendBox: Bool { bool(tvSendBoxKey, default: true) }
+    /// On a TV: bigger pointer that glows when it starts moving and hides when still.
+    static var tvPointer: Bool { bool(tvPointerKey, default: true) }
+    /// On a TV: shrink the picture by this fraction (0–0.1) for TVs that crop the edges.
+    static var tvShrink: Double { min(0.1, max(0, double(tvShrinkKey, default: 0))) }
 }
 
 /// Requests from outside the computer list (Siri, Shortcuts) to open a computer.

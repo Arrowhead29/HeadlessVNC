@@ -6,37 +6,62 @@ import UIKit
 struct DeckView: View {
     @Bindable var model: SessionModel
     var bottomInset: CGFloat
+    @AppStorage(AppSettings.tvSendBoxKey) private var sendBoxEnabled = true
 
     private let side: CGFloat = 4
     private let top: CGFloat = 6
     private let spacing: CGFloat = 8
     private let minimumTrackpad: CGFloat = 150
+    private let sendBoxHeight: CGFloat = 42
+
+    /// On a TV: a box for typing or dictating, sent in one go.
+    private var showsSendBox: Bool { sendBoxEnabled && !model.showsDesktopOnPhone }
 
     var body: some View {
         GeometryReader { geo in
             // The buttons run down into the home-indicator area, stopping `side` points above the
             // bottom edge, so the gap is the same on the sides and along the bottom.
             let bottom = max(bottomInset, 6)
-            let available = geo.size.height - top - bottom - spacing
+            let available = geo.size.height - top - bottom - spacing - (showsSendBox ? sendBoxHeight + spacing : 0)
             let ideal = PCKeyboardView.idealHeight(forWidth: geo.size.width - side * 2)
             // The keyboard gets its natural height; the trackpad takes what's left below it.
             let keyboardHeight = max(0, min(ideal, max(available - minimumTrackpad, available * 0.6)))
             VStack(spacing: spacing) {
-                PCKeyboardRepresentable(model: model)
-                    .frame(height: keyboardHeight)
+                if showsSendBox {
+                    SendTextBar(model: model)
+                        .frame(height: sendBoxHeight)
+                }
+                if !model.deckKeyboardHidden {
+                    PCKeyboardRepresentable(model: model)
+                        .frame(height: keyboardHeight)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
                 TrackpadRepresentable(model: model, bottomInset: max(0, bottom - side))
                     .overlay(alignment: .topTrailing) {
-                        if model.showsDesktopOnPhone {
+                        HStack(spacing: 0) {
+                            // One tap: the whole deck becomes trackpad (and back).
                             Button {
-                                model.setLaptopMode(false)
+                                model.toggleDeckKeyboard()
                             } label: {
-                                Image(systemName: "chevron.down.circle.fill")
-                                    .font(.title3)
-                                    .symbolRenderingMode(.hierarchical)
+                                Image(systemName: model.deckKeyboardHidden ? "keyboard" : "keyboard.chevron.compact.down")
+                                    .font(.system(size: 15, weight: .semibold))
                                     .foregroundStyle(.white.opacity(0.7))
-                                    .padding(8)
+                                    .frame(width: 40, height: 36)
+                                    .contentShape(Rectangle())
                             }
-                            .accessibilityLabel("Close laptop mode")
+                            .accessibilityLabel(model.deckKeyboardHidden ? "Show keyboard" : "Hide keyboard")
+                            if model.showsDesktopOnPhone {
+                                Button {
+                                    model.setLaptopMode(false)
+                                } label: {
+                                    Image(systemName: "chevron.down.circle.fill")
+                                        .font(.title3)
+                                        .symbolRenderingMode(.hierarchical)
+                                        .foregroundStyle(.white.opacity(0.7))
+                                        .padding(8)
+                                }
+                                .accessibilityLabel("Close laptop mode")
+                            }
                         }
                     }
             }
@@ -49,6 +74,73 @@ struct DeckView: View {
             Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
         }
         .environment(\.colorScheme, .dark)
+    }
+}
+
+/// Type or dictate on the iPhone, check it, then send it to the PC in one go. Return sends it
+/// and presses Enter; the arrow sends it without Enter and keeps typing.
+struct SendTextBar: View {
+    @Bindable var model: SessionModel
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: "text.cursor")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                TextField("Type or dictate, then send", text: $text)
+                    .focused($focused)
+                    .submitLabel(.send)
+                    .onSubmit { send(pressEnter: true) }
+                    .textInputAutocapitalization(.sentences)
+                if !text.isEmpty {
+                    Button {
+                        text = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
+                    }
+                    .accessibilityLabel("Clear")
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(maxHeight: .infinity)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(white: 0.17)))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(focused ? Palette.ember.opacity(0.8) : Color.white.opacity(0.08), lineWidth: 1)
+            )
+            .contentShape(Rectangle())
+            .onTapGesture { focused = true }
+
+            if focused || !text.isEmpty {
+                Button {
+                    send(pressEnter: false)
+                } label: {
+                    Image(systemName: "arrow.up.circle.fill")
+                        .font(.system(size: 32))
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(.white, text.isEmpty ? Color.gray : Palette.ember)
+                }
+                .disabled(text.isEmpty)
+                .accessibilityLabel("Send without Enter")
+                .transition(.scale.combined(with: .opacity))
+            }
+        }
+        .animation(.snappy, value: focused)
+        .animation(.snappy, value: text.isEmpty)
+        .onChange(of: focused) { _, isFocused in
+            if !isFocused { model.restoreKeyboardFocus() }
+        }
+    }
+
+    private func send(pressEnter: Bool) {
+        let value = text
+        guard !value.isEmpty || pressEnter else { return }
+        model.sendComposedText(value, pressEnter: pressEnter)
+        text = ""
+        Haptics.tap()
     }
 }
 

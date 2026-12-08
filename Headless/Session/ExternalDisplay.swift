@@ -89,10 +89,24 @@ struct ExternalDisplayRegistration: UIViewControllerRepresentable {
 final class ExternalDisplayViewController: UIViewController {
     private var screenView: RemoteScreenView?
     private let idle = UIHostingController(rootView: ExternalIdleView())
+    private var settingsObserver: NSObjectProtocol?
+
+    deinit {
+        if let settingsObserver { NotificationCenter.default.removeObserver(settingsObserver) }
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .black
+        // TV settings apply right away, even mid-session.
+        settingsObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification,
+                                                                  object: nil, queue: .main) { [weak self] _ in
+            guard let self else { return }
+            self.view.setNeedsLayout()
+            if let screen = self.screenView, screen.pointerAssist != AppSettings.tvPointer {
+                screen.pointerAssist = AppSettings.tvPointer
+            }
+        }
         addChild(idle)
         idle.view.frame = view.bounds
         idle.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -111,14 +125,28 @@ final class ExternalDisplayViewController: UIViewController {
         }
         let screen = screenView ?? RemoteScreenView()
         if screenView == nil {
-            screen.frame = view.bounds
-            screen.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            screen.frame = screenFrame
             screen.isUserInteractionEnabled = false
             view.addSubview(screen)
             screenView = screen
         }
         idle.view.isHidden = true
         session.attachExternalScreen(screen)
+    }
+
+    /// Shrunk a little if the TV crops the edges of the picture.
+    private var screenFrame: CGRect {
+        let shrink = AppSettings.tvShrink
+        return view.bounds.insetBy(dx: view.bounds.width * shrink / 2, dy: view.bounds.height * shrink / 2)
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        guard let screenView else { return }
+        let frame = screenFrame
+        if screenView.frame != frame {
+            screenView.frame = frame
+        }
     }
 }
 
