@@ -2,6 +2,7 @@ import SwiftUI
 
 struct HostListView: View {
     @Environment(HostStore.self) private var store
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var editing: Host?
     @State private var showScan = false
     @State private var showSettings = false
@@ -31,11 +32,14 @@ struct HostListView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Button { showSettings = true } label: { Image(systemName: "gearshape") }
                         .accessibilityLabel("Settings")
+                        .keyboardShortcut(",", modifiers: .command)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button("Add Computer", systemImage: "plus") { editing = Host() }
+                            .keyboardShortcut("n", modifiers: .command)
                         Button("Scan Network", systemImage: "dot.radiowaves.left.and.right") { showScan = true }
+                            .keyboardShortcut("f", modifiers: .command)
                         Section {
                             Button("Set Up a PC", systemImage: "questionmark.circle") { openPCGuide() }
                         }
@@ -172,12 +176,17 @@ struct HostListView: View {
 
     private var grid: some View {
         ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 158, maximum: 300), spacing: 14)], spacing: 14) {
+            // iPad: bigger cards and roomier spacing, and the grid doesn't sprawl across a huge screen.
+            let regular = sizeClass == .regular
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: regular ? 220 : 158, maximum: regular ? 320 : 300),
+                                         spacing: regular ? 20 : 14)],
+                      spacing: regular ? 20 : 14) {
                 ForEach(store.sortedHosts) { host in
                     Button { connect(host) } label: {
                         HostCard(host: host)
                     }
                     .buttonStyle(PressableCardStyle())
+                    .hoverEffect(.lift)
                     .contextMenu {
                         Button("Connect", systemImage: "play.fill") { connect(host) }
                         if host.canWake {
@@ -191,9 +200,11 @@ struct HostListView: View {
                     }
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 4)
+            .frame(maxWidth: 1180)
+            .padding(.horizontal, regular ? 24 : 16)
+            .padding(.top, regular ? 12 : 4)
             .padding(.bottom, 32)
+            .frame(maxWidth: .infinity)
         }
     }
 

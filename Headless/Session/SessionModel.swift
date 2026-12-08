@@ -115,7 +115,15 @@ final class SessionModel: Identifiable {
             guard let self, self.phase == .connected else { return }
             self.scroll(dx: dx, dy: dy)
         }
-        mouse.onConnectionChange = { [weak self] connected in self?.mouseConnected = connected }
+        mouse.onConnectionChange = { [weak self] connected in
+            guard let self else { return }
+            self.mouseConnected = connected
+            // iPad with a mouse or trackpad: the iPad's own (hidden) pointer can wander onto the
+            // toolbar, so tuck it into its small pill to keep stray clicks off it.
+            if connected, UIDevice.current.userInterfaceIdiom == .pad {
+                withAnimation(.snappy) { self.toolbarCollapsed = true }
+            }
+        }
         pictureInPicture.onActiveChange = { [weak self] active in
             guard let self else { return }
             self.pictureInPictureActive = active

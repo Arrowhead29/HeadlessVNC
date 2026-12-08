@@ -11,11 +11,33 @@ struct DeckView: View {
     private let side: CGFloat = 4
     private let top: CGFloat = 6
     private let spacing: CGFloat = 8
-    private let minimumTrackpad: CGFloat = 150
     private let sendBoxHeight: CGFloat = 42
 
     /// On a TV: a box for typing or dictating, sent in one go.
     private var showsSendBox: Bool { sendBoxEnabled && !model.showsDesktopOnPhone }
+
+    private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+
+    /// iPhone: the keyboard spans the width at its natural height and the trackpad takes the rest.
+    /// iPad: like a laptop, the keyboard stops growing at a comfortable size and the trackpad is a
+    /// centred pad below it rather than a huge slab.
+    static func layout(width: CGFloat, available: CGFloat, isPad: Bool)
+        -> (keyboardWidth: CGFloat, keyboardHeight: CGFloat, trackpadWidth: CGFloat) {
+        guard isPad else {
+            let ideal = PCKeyboardView.idealHeight(forWidth: width)
+            let height = max(0, min(ideal, max(available - 150, available * 0.6)))
+            return (width, height, width)
+        }
+        var keyboardWidth = min(width, 880)
+        let maxHeight = max(0, available * 0.6)
+        let ideal = PCKeyboardView.idealHeight(forWidth: keyboardWidth)
+        if ideal > maxHeight, ideal > 0 {
+            keyboardWidth = max(320, keyboardWidth * maxHeight / ideal)
+        }
+        let keyboardHeight = min(PCKeyboardView.idealHeight(forWidth: keyboardWidth), maxHeight)
+        let trackpadWidth = min(width, max(380, keyboardWidth * 0.62))
+        return (keyboardWidth, keyboardHeight, trackpadWidth)
+    }
 
     var body: some View {
         GeometryReader { geo in
@@ -23,20 +45,21 @@ struct DeckView: View {
             // bottom edge, so the gap is the same on the sides and along the bottom.
             let bottom = max(bottomInset, 6)
             let available = geo.size.height - top - bottom - spacing - (showsSendBox ? sendBoxHeight + spacing : 0)
-            let ideal = PCKeyboardView.idealHeight(forWidth: geo.size.width - side * 2)
-            // The keyboard gets its natural height; the trackpad takes what's left below it.
-            let keyboardHeight = max(0, min(ideal, max(available - minimumTrackpad, available * 0.6)))
+            let fullWidth = geo.size.width - side * 2
+            let layout = Self.layout(width: fullWidth, available: available, isPad: isPad)
             VStack(spacing: spacing) {
                 if showsSendBox {
                     SendTextBar(model: model)
                         .frame(height: sendBoxHeight)
+                        .frame(maxWidth: layout.keyboardWidth)
                 }
                 if !model.deckKeyboardHidden {
                     PCKeyboardRepresentable(model: model)
-                        .frame(height: keyboardHeight)
+                        .frame(width: layout.keyboardWidth, height: layout.keyboardHeight)
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
                 TrackpadRepresentable(model: model, bottomInset: max(0, bottom - side))
+                    .frame(maxWidth: model.deckKeyboardHidden ? layout.keyboardWidth : layout.trackpadWidth)
                     .overlay(alignment: .topTrailing) {
                         HStack(spacing: 0) {
                             // One tap: the whole deck becomes trackpad (and back).
@@ -65,6 +88,7 @@ struct DeckView: View {
                         }
                     }
             }
+            .frame(maxWidth: .infinity)
             .padding(.horizontal, side)
             .padding(.top, top)
             .padding(.bottom, side)

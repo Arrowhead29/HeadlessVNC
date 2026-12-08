@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct SettingsView: View {
     /// Called when a guide finishes with something for the computer list to do (scan, add).
@@ -79,14 +80,16 @@ struct SettingsView: View {
                     Text("Feedback & Clipboard")
                 }
 
-                Section {
-                    Toggle(isOn: $autoLaptopMode) {
-                        Label { Text("Laptop Mode When Half-Folded") } icon: { SettingsIcon(symbol: "laptopcomputer", color: .orange) }
+                if UIDevice.current.userInterfaceIdiom == .phone {
+                    Section {
+                        Toggle(isOn: $autoLaptopMode) {
+                            Label { Text("Laptop Mode When Half-Folded") } icon: { SettingsIcon(symbol: "laptopcomputer", color: .orange) }
+                        }
+                    } header: {
+                        Text("iPhone Duo")
+                    } footer: {
+                        Text("Fold iPhone Duo like a laptop and your PC moves to the top half, with a PC keyboard and trackpad below. Lay it flat to go back to full screen.")
                     }
-                } header: {
-                    Text("iPhone Duo")
-                } footer: {
-                    Text("Fold iPhone Duo like a laptop and your PC moves to the top half, with a PC keyboard and trackpad below. Lay it flat to go back to full screen.")
                 }
 
                 Section {
