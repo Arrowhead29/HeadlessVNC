@@ -9,7 +9,7 @@ import UIKit
 /// - Shift/Ctrl/Alt: hold with one finger while pressing keys or using the trackpad, or tap one
 ///   to apply it to the next key. A tapped modifier stays on through a run of arrow presses,
 ///   so tap Shift then press → → → to select. Win is a plain key: tap for Start, hold for combos.
-/// - Caps Lock is a toggle with a light.
+/// - Caps Lock is a toggle that turns orange while it's on.
 ///
 /// VNC servers (TightVNC included) type exactly the character in the keysym and adjust Shift and
 /// Caps Lock themselves, so "A" is sent as the keysym for "A", not "a" + Shift.
@@ -652,7 +652,6 @@ private final class KeyCapView: UIView {
 
     private let label = UILabel()
     private let secondaryLabel = UILabel()
-    private let light = UIView()
     private let sheen = CAGradientLayer()
     private let isSpecial: Bool
     private let isWide: Bool
@@ -669,8 +668,9 @@ private final class KeyCapView: UIView {
         didSet { if latch != oldValue { restyle() } }
     }
 
+    /// Caps Lock is on: the key lights up orange.
     var lightOn = false {
-        didSet { light.backgroundColor = lightOn ? UIColor.systemGreen : UIColor(white: 0.4, alpha: 1) }
+        didSet { if lightOn != oldValue { restyle() } }
     }
 
     var dimmed = false {
@@ -683,8 +683,6 @@ private final class KeyCapView: UIView {
     init(key: PCKeyboardView.Key) {
         isSpecial = key.isSpecial
         isWide = key.width >= 1.3 && key.isSpecial
-        var hasLight = false
-        if case .capsLock = key.kind { hasLight = true }
         super.init(frame: .zero)
         isUserInteractionEnabled = false
         layer.cornerRadius = 6
@@ -712,11 +710,6 @@ private final class KeyCapView: UIView {
         secondaryLabel.textColor = UIColor(white: 1, alpha: 0.5)
         secondaryLabel.isHidden = true
         addSubview(secondaryLabel)
-
-        light.isHidden = !hasLight
-        light.layer.cornerRadius = 2.5
-        light.backgroundColor = UIColor(white: 0.4, alpha: 1)
-        addSubview(light)
 
         title = key.label
         label.text = key.label // didSet doesn't run inside init
@@ -755,7 +748,6 @@ private final class KeyCapView: UIView {
         } else {
             label.frame = bounds.insetBy(dx: 2, dy: 1)
         }
-        light.frame = CGRect(x: w - 10, y: 5, width: 5, height: 5)
     }
 
     private func restyle() {
@@ -763,6 +755,8 @@ private final class KeyCapView: UIView {
         switch (isPressed, latch) {
         case (true, _):
             backgroundColor = UIColor(white: 0.52, alpha: 1)
+        case (false, _) where lightOn:
+            backgroundColor = UIColor(Palette.ember)
         case (false, .once):
             backgroundColor = UIColor.tintColor.withAlphaComponent(0.55)
         default:
