@@ -33,8 +33,8 @@ struct Host: Identifiable, Codable, Hashable {
     var username: String
     /// PC or Mac (learned on the first connection).
     var kind: ComputerKind
-    /// The computer's tile colour and icon, so computers are easy to tell apart. A new computer
-    /// gets a colour no other computer is using.
+    /// The computer's tile color and icon, so computers are easy to tell apart. A new computer
+    /// gets a color no other computer is using.
     var tileColor: TileColor?
     var tileSymbol: String?
 
@@ -161,7 +161,7 @@ final class HostStore {
 
     private func load() {
         hosts = Self.savedHosts()
-        // Computers from before colours existed: give each its own, in the order they were added.
+        // Computers from before colors existed: give each its own, in the order they were added.
         var changed = false
         for i in hosts.indices where hosts[i].tileColor == nil {
             hosts[i].tileColor = nextTileColor(excluding: hosts[i].id)
@@ -170,7 +170,7 @@ final class HostStore {
         if changed { save() }
     }
 
-    /// The first colour no other computer uses (cycling once every colour is taken).
+    /// The first color no other computer uses (cycling once every color is taken).
     func nextTileColor(excluding id: UUID? = nil) -> TileColor {
         let used = hosts.filter { $0.id != id }.compactMap(\.tileColor)
         if let free = TileColor.allCases.first(where: { !used.contains($0) }) { return free }

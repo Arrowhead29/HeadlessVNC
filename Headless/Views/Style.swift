@@ -54,7 +54,7 @@ enum Palette {
     static let coal = Color(red: 0.55, green: 0.14, blue: 0.02)
 }
 
-/// A computer's tile colour: each one is a three-stop gradient, light to dark.
+/// A computer's tile color: each one is a three-stop gradient, light to dark.
 enum TileColor: String, Codable, CaseIterable, Identifiable {
     case orange, blue, green, purple, teal, pink, red, yellow, graphite
 
@@ -95,7 +95,7 @@ enum TileSymbol {
     ]
 }
 
-/// The tile shown for a computer: a coloured "screen" with an icon, both picked per computer.
+/// The tile shown for a computer: a colored "screen" with an icon, both picked per computer.
 struct ComputerTile: View {
     var color: TileColor = .orange
     var symbol: String = TileSymbol.standard

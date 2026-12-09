@@ -43,6 +43,8 @@ struct HostEditorView: View {
                     .pickerStyle(.segmented)
                 } header: {
                     Text("Computer")
+                } footer: {
+                    Text("VNC servers listen on port 5900 by default. You can also type an address like 192.168.1.20:5901.")
                 }
 
                 Section {
@@ -51,9 +53,7 @@ struct HostEditorView: View {
                 } header: {
                     Text("Look")
                 } footer: {
-                    Text("A colour and icon to tell your computers apart at a glance.")
-                } footer: {
-                    Text("VNC servers listen on port 5900 by default. You can also type an address like 192.168.1.20:5901.")
+                    Text("A color and icon to tell your computers apart at a glance.")
                 }
 
                 Section {
@@ -186,7 +186,7 @@ struct HostEditorView: View {
     }
 }
 
-/// Colour swatches and icons for a computer's tile, with a live preview.
+/// Color swatches and icons for a computer's tile, with a live preview.
 struct TileAppearancePicker: View {
     @Binding var color: TileColor
     @Binding var symbol: String
