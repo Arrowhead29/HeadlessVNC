@@ -243,7 +243,7 @@ struct HostCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            ComputerTile()
+            ComputerTile(color: host.tile, symbol: host.symbol)
                 .aspectRatio(16.0 / 10.0, contentMode: .fit)
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 

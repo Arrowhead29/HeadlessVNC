@@ -194,7 +194,7 @@ struct SessionView: View {
         switch model.phase {
         case .connecting(let text):
             VStack(spacing: 18) {
-                ComputerTile(symbolSize: 26)
+                ComputerTile(color: model.host.tile, symbol: model.host.symbol, symbolSize: 26)
                     .frame(width: 84, height: 56)
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .phaseAnimator([0.55, 1.0]) { tile, opacity in

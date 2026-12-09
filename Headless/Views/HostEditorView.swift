@@ -43,6 +43,15 @@ struct HostEditorView: View {
                     .pickerStyle(.segmented)
                 } header: {
                     Text("Computer")
+                }
+
+                Section {
+                    TileAppearancePicker(color: Binding(get: { host.tile }, set: { host.tileColor = $0 }),
+                                         symbol: Binding(get: { host.symbol }, set: { host.tileSymbol = $0 }))
+                } header: {
+                    Text("Look")
+                } footer: {
+                    Text("A colour and icon to tell your computers apart at a glance.")
                 } footer: {
                     Text("VNC servers listen on port 5900 by default. You can also type an address like 192.168.1.20:5901.")
                 }
@@ -135,6 +144,9 @@ struct HostEditorView: View {
                 }
             }
             .navigationTitle(isNew ? "Add Computer" : "Edit Computer")
+            .onAppear {
+                if host.tileColor == nil { host.tileColor = store.nextTileColor(excluding: host.id) }
+            }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -171,5 +183,66 @@ struct HostEditorView: View {
         Keychain.setPassword(host.rememberPassword ? password : nil, for: host.id)
         store.upsert(host)
         dismiss()
+    }
+}
+
+/// Colour swatches and icons for a computer's tile, with a live preview.
+struct TileAppearancePicker: View {
+    @Binding var color: TileColor
+    @Binding var symbol: String
+
+    var body: some View {
+        VStack(spacing: 16) {
+            ComputerTile(color: color, symbol: symbol, symbolSize: 32)
+                .frame(width: 128, height: 80)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .shadow(color: color.stops[1].opacity(0.35), radius: 10, y: 4)
+                .animation(.snappy, value: color)
+                .padding(.top, 6)
+
+            HStack(spacing: 0) {
+                ForEach(TileColor.allCases) { option in
+                    Button {
+                        color = option
+                    } label: {
+                        Circle()
+                            .fill(option.gradient)
+                            .frame(width: 26, height: 26)
+                            .padding(3)
+                            .overlay(
+                                Circle().strokeBorder(Color.primary.opacity(option == color ? 0.85 : 0), lineWidth: 2)
+                            )
+                            .frame(maxWidth: .infinity)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(option.name)
+                    .accessibilityAddTraits(option == color ? .isSelected : [])
+                }
+            }
+
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 8), spacing: 8) {
+                ForEach(TileSymbol.all, id: \.self) { option in
+                    Button {
+                        symbol = option
+                    } label: {
+                        Image(systemName: option)
+                            .font(.system(size: 16, weight: .medium))
+                            .foregroundStyle(option == symbol ? Color.white : Color.primary.opacity(0.75))
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 36)
+                            .background {
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .fill(option == symbol ? AnyShapeStyle(color.gradient) : AnyShapeStyle(Color(.tertiarySystemFill)))
+                            }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(option.replacingOccurrences(of: ".fill", with: "").replacingOccurrences(of: ".", with: " "))
+                    .accessibilityAddTraits(option == symbol ? .isSelected : [])
+                }
+            }
+            .padding(.bottom, 4)
+        }
+        .frame(maxWidth: .infinity)
     }
 }

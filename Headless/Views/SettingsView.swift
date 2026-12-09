@@ -107,7 +107,7 @@ struct SettingsView: View {
                         Label {
                             VStack(alignment: .leading, spacing: 1) {
                                 Text("Easy-to-See Pointer")
-                                Text("Bigger, glows as it moves, hides when still").font(.caption).foregroundStyle(.secondary)
+                                Text("Bigger, and hides when it\u{2019}s still").font(.caption).foregroundStyle(.secondary)
                             }
                         } icon: {
                             SettingsIcon(symbol: "cursorarrow.rays", color: .orange)

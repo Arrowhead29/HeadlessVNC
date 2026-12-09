@@ -43,14 +43,12 @@ final class RemoteScreenView: MTKView {
         }
     }
 
-    /// For a TV across the room: the pointer is drawn bigger, glows briefly when it starts moving
-    /// so it's easy to find, and hides after a few seconds still.
+    /// For a TV across the room: the pointer is drawn bigger and hides after a few seconds still.
     var pointerAssist = false {
         didSet {
             guard pointerAssist != oldValue else { return }
             idleTimer?.invalidate()
             pointerIdleHidden = false
-            spotlight.isHidden = !pointerAssist
             setNeedsDisplay()
         }
     }
@@ -58,19 +56,9 @@ final class RemoteScreenView: MTKView {
     static let assistedPointerScale: CGFloat = 2
     private(set) var pointerIdleHidden = false
     private var idleTimer: Timer?
-    private var lastPointerMove: CFTimeInterval = 0
-    private let spotlight = PointerSpotlight()
 
     private func pointerMoved() {
-        let now = CACurrentMediaTime()
-        // Starting to move after a pause: glow so the eye finds it.
-        if pointerIdleHidden || now - lastPointerMove > 0.8 { spotlight.pulse() }
-        lastPointerMove = now
         pointerIdleHidden = false
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        spotlight.center = viewPoint(fromFramebuffer: cursorPosition)
-        CATransaction.commit()
         idleTimer?.invalidate()
         idleTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: false) { [weak self] _ in
             guard let self else { return }
@@ -86,8 +74,6 @@ final class RemoteScreenView: MTKView {
         framebufferOnly = true
         enableSetNeedsDisplay = true
         isPaused = true
-        spotlight.isHidden = true
-        addSubview(spotlight)
         clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
         backgroundColor = .black
         isMultipleTouchEnabled = true
@@ -523,41 +509,5 @@ final class ScreenRenderer: NSObject, MTKViewDelegate {
         encoder.endEncoding()
         commands.present(drawable)
         commands.commit()
-    }
-}
-
-/// A soft glow behind the pointer, shown for a moment when it starts moving.
-final class PointerSpotlight: UIView {
-    private let gradient = CAGradientLayer()
-
-    override init(frame: CGRect) {
-        super.init(frame: CGRect(x: 0, y: 0, width: 150, height: 150))
-        isUserInteractionEnabled = false
-        alpha = 0
-        gradient.type = .radial
-        gradient.colors = [UIColor(red: 1, green: 0.62, blue: 0.25, alpha: 0.4).cgColor,
-                           UIColor(red: 1, green: 0.62, blue: 0.25, alpha: 0.18).cgColor,
-                           UIColor(red: 1, green: 0.62, blue: 0.25, alpha: 0).cgColor]
-        gradient.locations = [0, 0.45, 1]
-        gradient.startPoint = CGPoint(x: 0.5, y: 0.5)
-        gradient.endPoint = CGPoint(x: 1, y: 1)
-        gradient.frame = bounds
-        layer.addSublayer(gradient)
-    }
-
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) is not supported")
-    }
-
-    func pulse() {
-        layer.removeAllAnimations()
-        transform = CGAffineTransform(scaleX: 0.6, y: 0.6)
-        alpha = 1
-        UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
-            self.transform = .identity
-        }
-        UIView.animate(withDuration: 0.7, delay: 0.45, options: [.curveEaseIn, .allowUserInteraction]) {
-            self.alpha = 0
-        }
     }
 }

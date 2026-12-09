@@ -33,6 +33,10 @@ struct Host: Identifiable, Codable, Hashable {
     var username: String
     /// PC or Mac (learned on the first connection).
     var kind: ComputerKind
+    /// The computer's tile colour and icon, so computers are easy to tell apart. A new computer
+    /// gets a colour no other computer is using.
+    var tileColor: TileColor?
+    var tileSymbol: String?
 
     init(id: UUID = UUID(), name: String = "", address: String = "", port: Int = 5900,
          rememberPassword: Bool = true, quality: StreamQuality = .balanced,
@@ -57,7 +61,7 @@ struct Host: Identifiable, Codable, Hashable {
 
     enum CodingKeys: String, CodingKey {
         case id, name, address, port, rememberPassword, quality, inputMode, commandSendsControl, lastConnected
-        case awayAddress, awayPort, macAddress, username, kind
+        case awayAddress, awayPort, macAddress, username, kind, tileColor, tileSymbol
     }
 
     init(from decoder: Decoder) throws {
@@ -76,7 +80,12 @@ struct Host: Identifiable, Codable, Hashable {
         macAddress = try c.decodeIfPresent(String.self, forKey: .macAddress) ?? ""
         username = try c.decodeIfPresent(String.self, forKey: .username) ?? ""
         kind = (try? c.decodeIfPresent(ComputerKind.self, forKey: .kind)) ?? .pc
+        tileColor = try? c.decodeIfPresent(TileColor.self, forKey: .tileColor)
+        tileSymbol = try? c.decodeIfPresent(String.self, forKey: .tileSymbol)
     }
+
+    var tile: TileColor { tileColor ?? .orange }
+    var symbol: String { tileSymbol ?? TileSymbol.standard }
 
     var isMac: Bool { kind == .mac }
 
@@ -152,6 +161,20 @@ final class HostStore {
 
     private func load() {
         hosts = Self.savedHosts()
+        // Computers from before colours existed: give each its own, in the order they were added.
+        var changed = false
+        for i in hosts.indices where hosts[i].tileColor == nil {
+            hosts[i].tileColor = nextTileColor(excluding: hosts[i].id)
+            changed = true
+        }
+        if changed { save() }
+    }
+
+    /// The first colour no other computer uses (cycling once every colour is taken).
+    func nextTileColor(excluding id: UUID? = nil) -> TileColor {
+        let used = hosts.filter { $0.id != id }.compactMap(\.tileColor)
+        if let free = TileColor.allCases.first(where: { !used.contains($0) }) { return free }
+        return TileColor.allCases[used.count % TileColor.allCases.count]
     }
 
     private func save() {
@@ -181,6 +204,8 @@ final class HostStore {
     }
 
     func upsert(_ host: Host) {
+        var host = host
+        if host.tileColor == nil { host.tileColor = nextTileColor(excluding: host.id) }
         if let i = hosts.firstIndex(where: { $0.id == host.id }) {
             hosts[i] = host
         } else {
@@ -201,6 +226,7 @@ final class HostStore {
         copy.id = UUID()
         copy.name = host.displayName + " copy"
         copy.lastConnected = nil
+        copy.tileColor = nil
         if let pw = Keychain.password(for: host.id) {
             Keychain.setPassword(pw, for: copy.id)
         }
