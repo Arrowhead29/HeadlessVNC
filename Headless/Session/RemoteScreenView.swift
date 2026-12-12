@@ -53,6 +53,29 @@ final class RemoteScreenView: MTKView {
             setNeedsDisplay()
         }
     }
+    /// Showing HDR video: the layer takes PQ-encoded BT.2020 colors and uses the screen's
+    /// extra brightness.
+    private(set) var showsHDR = false
+
+    func setHDR(_ on: Bool, luminance: (min: Float, max: Float)?) {
+        guard on != showsHDR, let metal = layer as? CAMetalLayer else { return }
+        showsHDR = on
+        if on {
+            colorPixelFormat = .rgba16Float
+            metal.wantsExtendedDynamicRangeContent = true
+            metal.colorspace = CGColorSpace(name: CGColorSpace.itur_2100_PQ)
+            let range = luminance ?? (0.005, 1000)
+            metal.edrMetadata = CAEDRMetadata.hdr10(minLuminance: max(0.0001, range.min),
+                                                    maxLuminance: max(100, range.max),
+                                                    opticalOutputScale: 100)
+        } else {
+            metal.edrMetadata = nil
+            metal.wantsExtendedDynamicRangeContent = false
+            metal.colorspace = nil
+            colorPixelFormat = .bgra8Unorm
+        }
+    }
+
     /// Off when the PC draws its own pointer into the picture (Sunshine).
     var drawsPointer = true {
         didSet { if drawsPointer != oldValue { setNeedsDisplay() } }
@@ -308,8 +331,9 @@ private struct QuadVertex {
 final class ScreenRenderer: NSObject, MTKViewDelegate {
     private let device: MTLDevice
     private let queue: MTLCommandQueue
-    private let screenPipeline: MTLRenderPipelineState
-    private let cursorPipeline: MTLRenderPipelineState
+    private let library: MTLLibrary
+    /// Screen and cursor pipelines for each drawable format (8-bit SDR, float16 HDR).
+    private var pipelineCache: [UInt: (screen: MTLRenderPipelineState, cursor: MTLRenderPipelineState)] = [:]
     private let linearSampler: MTLSamplerState
     private let nearestSampler: MTLSamplerState
 
@@ -326,7 +350,34 @@ final class ScreenRenderer: NSObject, MTKViewDelegate {
               let library = device.makeDefaultLibrary() else { return nil }
         self.device = device
         self.queue = queue
+        self.library = library
+        guard let first = Self.makePipelines(device: device, library: library, pixelFormat: pixelFormat) else { return nil }
+        pipelineCache[pixelFormat.rawValue] = first
 
+        func sampler(_ filter: MTLSamplerMinMagFilter) -> MTLSamplerState? {
+            let d = MTLSamplerDescriptor()
+            d.minFilter = .linear
+            d.magFilter = filter
+            d.sAddressMode = .clampToEdge
+            d.tAddressMode = .clampToEdge
+            return device.makeSamplerState(descriptor: d)
+        }
+        guard let lin = sampler(.linear), let near = sampler(.nearest) else { return nil }
+        linearSampler = lin
+        nearestSampler = near
+        super.init()
+        fallbackCursorTexture = makeFallbackCursor()
+    }
+
+    private func pipelines(for format: MTLPixelFormat) -> (screen: MTLRenderPipelineState, cursor: MTLRenderPipelineState)? {
+        if let p = pipelineCache[format.rawValue] { return p }
+        let made = Self.makePipelines(device: device, library: library, pixelFormat: format)
+        pipelineCache[format.rawValue] = made
+        return made
+    }
+
+    private static func makePipelines(device: MTLDevice, library: MTLLibrary, pixelFormat: MTLPixelFormat)
+        -> (screen: MTLRenderPipelineState, cursor: MTLRenderPipelineState)? {
         let screen = MTLRenderPipelineDescriptor()
         screen.vertexFunction = library.makeFunction(name: "quad_vertex")
         screen.fragmentFunction = library.makeFunction(name: "screen_fragment")
@@ -347,22 +398,7 @@ final class ScreenRenderer: NSObject, MTKViewDelegate {
 
         guard let sp = try? device.makeRenderPipelineState(descriptor: screen),
               let cp = try? device.makeRenderPipelineState(descriptor: cursorDesc) else { return nil }
-        screenPipeline = sp
-        cursorPipeline = cp
-
-        func sampler(_ filter: MTLSamplerMinMagFilter) -> MTLSamplerState? {
-            let d = MTLSamplerDescriptor()
-            d.minFilter = .linear
-            d.magFilter = filter
-            d.sAddressMode = .clampToEdge
-            d.tAddressMode = .clampToEdge
-            return device.makeSamplerState(descriptor: d)
-        }
-        guard let lin = sampler(.linear), let near = sampler(.nearest) else { return nil }
-        linearSampler = lin
-        nearestSampler = near
-        super.init()
-        fallbackCursorTexture = makeFallbackCursor()
+        return (sp, cp)
     }
 
     /// A classic white arrow with a dark outline, drawn at 3x so it stays crisp.
@@ -407,9 +443,13 @@ final class ScreenRenderer: NSObject, MTKViewDelegate {
     /// Keeps the frame the texture points at alive while it's on screen.
     private var videoTexture: CVMetalTexture?
 
+    /// The video on screen is HDR.
+    private var videoHDR = false
+
     /// Returns true if the framebuffer is showing video (and the texture is up to date).
     private func uploadVideo(_ fb: Framebuffer) -> Bool {
         guard let video = fb.consumeVideo(for: self) else { return false }
+        videoHDR = video.hdr
         guard video.isNew || texture == nil || videoTexture == nil else { return true }
         if textureCache == nil {
             CVMetalTextureCacheCreate(nil, nil, device, nil, &textureCache)
@@ -417,7 +457,9 @@ final class ScreenRenderer: NSObject, MTKViewDelegate {
         guard let textureCache else { return true }
         let w = CVPixelBufferGetWidth(video.frame), h = CVPixelBufferGetHeight(video.frame)
         var cvTexture: CVMetalTexture?
-        CVMetalTextureCacheCreateTextureFromImage(nil, textureCache, video.frame, nil, .bgra8Unorm, w, h, 0, &cvTexture)
+        let tenBit = CVPixelBufferGetPixelFormatType(video.frame) == kCVPixelFormatType_ARGB2101010LEPacked
+        CVMetalTextureCacheCreateTextureFromImage(nil, textureCache, video.frame, nil,
+                                                  tenBit ? .bgr10a2Unorm : .bgra8Unorm, w, h, 0, &cvTexture)
         if let cvTexture, let t = CVMetalTextureGetTexture(cvTexture) {
             videoTexture = cvTexture
             texture = t
@@ -450,6 +492,7 @@ final class ScreenRenderer: NSObject, MTKViewDelegate {
 
     private func upload(_ fb: Framebuffer) {
         if uploadVideo(fb) { return }
+        videoHDR = false
         if videoTexture != nil {
             videoTexture = nil
             texture = nil
@@ -495,7 +538,13 @@ final class ScreenRenderer: NSObject, MTKViewDelegate {
         // No GPU work while the app is in the background (Picture in Picture keeps the session
         // alive there); changes pile up in the dirty region and are drawn on return.
         guard UIApplication.shared.applicationState != .background else { return }
-        if let fb = screen.framebuffer { upload(fb) }
+        if let fb = screen.framebuffer {
+            upload(fb)
+            screen.setHDR(videoHDR, luminance: fb.hdrLuminance)
+        } else {
+            screen.setHDR(false, luminance: nil)
+        }
+        guard let pipeline = pipelines(for: view.colorPixelFormat) else { return }
 
         guard let pass = view.currentRenderPassDescriptor,
               let drawable = view.currentDrawable,
@@ -511,7 +560,7 @@ final class ScreenRenderer: NSObject, MTKViewDelegate {
             let tw = CGFloat(texture.width), th = CGFloat(texture.height)
             let uv = CGRect(x: region.minX / tw, y: region.minY / th, width: region.width / tw, height: region.height / th)
             let verts = quad(rect, uv: uv, in: size)
-            encoder.setRenderPipelineState(screenPipeline)
+            encoder.setRenderPipelineState(pipeline.screen)
             verts.withUnsafeBytes { encoder.setVertexBytes($0.baseAddress!, length: $0.count, index: 0) }
             encoder.setFragmentTexture(texture, index: 0)
             let devicePixelsPerRemotePixel = s * view.contentScaleFactor
@@ -535,7 +584,7 @@ final class ScreenRenderer: NSObject, MTKViewDelegate {
             }
             if let cursorQuad {
                 let cv = quad(cursorQuad.rect, in: size)
-                encoder.setRenderPipelineState(cursorPipeline)
+                encoder.setRenderPipelineState(pipeline.cursor)
                 cv.withUnsafeBytes { encoder.setVertexBytes($0.baseAddress!, length: $0.count, index: 0) }
                 encoder.setFragmentTexture(cursorQuad.texture, index: 0)
                 encoder.setFragmentSamplerState(linearSampler, index: 0)

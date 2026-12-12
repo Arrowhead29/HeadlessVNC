@@ -187,10 +187,12 @@ final class Framebuffer {
 
     /// The latest decoded video frame (BGRA). When set, readers show it instead of `pixels`.
     private var videoFrame: CVPixelBuffer?
+    /// The frame is HDR (PQ-encoded, BT.2020) rather than ordinary SDR.
+    private var videoHDR = false
     private var videoSerial = 0
     private var videoSerialByReader: [ObjectIdentifier: Int] = [:]
 
-    func present(videoFrame frame: CVPixelBuffer) {
+    func present(videoFrame frame: CVPixelBuffer, hdr: Bool = false) {
         let w = CVPixelBufferGetWidth(frame)
         let h = CVPixelBufferGetHeight(frame)
         lock.lock()
@@ -204,12 +206,13 @@ final class Framebuffer {
             generation += 1
         }
         videoFrame = frame
+        videoHDR = hdr
         videoSerial += 1
         lock.unlock()
     }
 
     /// Reader side for video: the latest frame and whether this reader has seen it already.
-    func consumeVideo(for reader: AnyObject) -> (frame: CVPixelBuffer, generation: Int, isNew: Bool)? {
+    func consumeVideo(for reader: AnyObject) -> (frame: CVPixelBuffer, generation: Int, isNew: Bool, hdr: Bool)? {
         lock.lock()
         defer { lock.unlock() }
         guard let videoFrame else { return nil }
@@ -217,8 +220,15 @@ final class Framebuffer {
         readers.insert(id)
         let isNew = videoSerialByReader[id] != videoSerial
         videoSerialByReader[id] = videoSerial
-        return (videoFrame, generation, isNew)
+        return (videoFrame, generation, isNew, videoHDR)
     }
+
+    /// The PC's HDR display range in nits, when it streams HDR.
+    var hdrLuminance: (min: Float, max: Float)? {
+        get { lock.lock(); defer { lock.unlock() }; return luminance }
+        set { lock.lock(); luminance = newValue; lock.unlock() }
+    }
+    private var luminance: (min: Float, max: Float)?
 
     /// The latest video frame, if this framebuffer shows video.
     var currentVideoFrame: CVPixelBuffer? {

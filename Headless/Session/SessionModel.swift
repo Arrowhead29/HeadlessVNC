@@ -76,6 +76,11 @@ final class SessionModel: Identifiable {
     /// Sunshine: the app on the PC is being closed; the session ends when it's done.
     @ObservationIgnored private var endingApp = false
     @ObservationIgnored private var controllerObserver: NSObjectProtocol?
+    @ObservationIgnored private var controllerGoneObserver: NSObjectProtocol?
+    /// The game controller connected, by name (Sunshine sessions).
+    private(set) var controllerName: String?
+    /// The user asked for the trackpad and keyboard back while a controller is connected.
+    var showDeckWithController = false
     /// The session asks its view to close itself.
     var requestClose = false
     @ObservationIgnored private(set) var files: FileTransferService?
@@ -143,6 +148,7 @@ final class SessionModel: Identifiable {
         pictureInPicture.onActiveChange = { [weak self] active in
             guard let self else { return }
             self.pictureInPictureActive = active
+            self.updatePictureInPictureSource()
             // Closed the floating window while in another app: we'll be suspended, so disconnect cleanly.
             if !active, UIApplication.shared.applicationState == .background { self.pause() }
         }
@@ -166,7 +172,9 @@ final class SessionModel: Identifiable {
     /// The session's view is gone for good.
     func close() {
         if let controllerObserver { NotificationCenter.default.removeObserver(controllerObserver) }
+        if let controllerGoneObserver { NotificationCenter.default.removeObserver(controllerGoneObserver) }
         controllerObserver = nil
+        controllerGoneObserver = nil
         disconnect()
         setShowStats(false)
         pictureInPicture.teardown()
@@ -224,6 +232,7 @@ final class SessionModel: Identifiable {
         config.opens = forceAppPicker ? .ask : (rejoining ? .desktop : host.sunshineOpens)
         config.playAudioOnPC = host.playAudioOnPC
         config.optimizeGameSettings = host.optimizeGameSettings
+        config.hdr = host.hdr
         rejoining = false
         endingApp = false
         watchControllers()
@@ -241,6 +250,8 @@ final class SessionModel: Identifiable {
         if PictureInPicture.isSupported { pictureInPicture.activateAudioSession() }
         lastStatsSample = nil
         c.start()
+        refreshControllers()
+        updatePictureInPictureSource()
     }
 
     private var connectingMessage: String {
@@ -429,7 +440,8 @@ final class SessionModel: Identifiable {
             resolution: "\(s.width) \u{00D7} \(s.height)",
             encoding: s.encoding ?? "\u{2014}",
             network: s.link,
-            route: away ? "Away (internet)" : "Home network"
+            route: away ? "Away (internet)" : "Home network",
+            details: (client as? SunshineClient)?.statLines() ?? []
         )
     }
 
@@ -506,14 +518,55 @@ final class SessionModel: Identifiable {
     /// A controller connected while streaming: tuck the toolbar away so it's all game.
     private func watchControllers() {
         guard controllerObserver == nil else { return }
-        controllerObserver = NotificationCenter.default.addObserver(
-            forName: .GCControllerDidConnect, object: nil, queue: .main) { [weak self] _ in
-            guard let self, self.phase == .connected else { return }
+        let center = NotificationCenter.default
+        controllerObserver = center.addObserver(forName: .GCControllerDidConnect, object: nil, queue: .main) { [weak self] _ in
+            guard let self else { return }
+            self.refreshControllers()
+            self.showDeckWithController = false
+            guard self.phase == .connected else { return }
             withAnimation(.snappy) {
                 self.toolbarCollapsed = true
                 self.keyboardVisible = false
             }
             Haptics.success()
+        }
+        controllerGoneObserver = center.addObserver(forName: .GCControllerDidDisconnect, object: nil, queue: .main) { [weak self] _ in
+            self?.refreshControllers()
+        }
+    }
+
+    private func refreshControllers() {
+        let pads = GCController.controllers().filter { $0.extendedGamepad != nil }
+        let name = pads.first.map { $0.vendorName ?? "A controller" }
+        if name != controllerName {
+            withAnimation(.snappy) { controllerName = name }
+        }
+    }
+
+    /// On a TV with a controller, the iPhone shows a quiet panel instead of the trackpad.
+    var playsWithControllerOnTV: Bool {
+        host.usesSunshine && controllerName != nil && !showDeckWithController && !showsDesktopOnPhone
+    }
+
+    func showDeckOnTV() {
+        withAnimation(.spring(duration: 0.4, bounce: 0.1)) { showDeckWithController = true }
+        Haptics.tap()
+    }
+
+    /// Sunshine + Picture in Picture: the floating window gets the compressed stream and decodes
+    /// it itself, so it keeps playing in the background.
+    private func updatePictureInPictureSource() {
+        guard let sunshine = client as? SunshineClient else {
+            pictureInPicture.setCompressedSource(false)
+            return
+        }
+        if pictureInPictureActive {
+            pictureInPicture.setCompressedSource(true)
+            let pip = pictureInPicture
+            sunshine.setPictureInPictureTap { sample in pip.enqueueCompressed(sample) }
+        } else {
+            sunshine.setPictureInPictureTap(nil)
+            pictureInPicture.setCompressedSource(false)
         }
     }
 
@@ -1119,6 +1172,12 @@ extension Framebuffer {
     }
 }
 
+/// One extra line in the stats overlay.
+struct StatLine: Hashable {
+    let label: String
+    let value: String
+}
+
 /// One sample of the connection stats overlay.
 struct ConnectionStats: Equatable {
     var latencyMs: Double?
@@ -1131,4 +1190,6 @@ struct ConnectionStats: Equatable {
     var encoding: String
     var network: String
     var route: String
+    /// Sunshine's stream timings and the like.
+    var details: [StatLine] = []
 }

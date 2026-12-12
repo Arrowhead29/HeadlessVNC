@@ -1,3 +1,4 @@
+import CoreMedia
 import Foundation
 import os
 import UIKit
@@ -38,6 +39,8 @@ final class SunshineClient: RemoteClient {
         var opens: SunshineAppChoice = .desktop
         var playAudioOnPC = false
         var optimizeGameSettings = false
+        /// Ask for HDR (HEVC Main 10) when this screen can show it.
+        var hdr = false
     }
 
     let config: Config
@@ -55,6 +58,9 @@ final class SunshineClient: RemoteClient {
     private var mouseRemainder = CGPoint.zero
     private let refreshRate: Int
     private let deviceName: String
+    /// This screen can show HDR (it has extra brightness to spare).
+    private let screenSupportsHDR: Bool
+    private var appObservers: [NSObjectProtocol] = []
 
     private let lock = NSLock()
     private var task: Task<Void, Never>?
@@ -73,6 +79,7 @@ final class SunshineClient: RemoteClient {
         self.isMac = isMac
         self.refreshRate = UIScreen.main.maximumFramesPerSecond
         self.deviceName = UIDevice.current.userInterfaceIdiom == .pad ? "Headless iPad" : "Headless iPhone"
+        self.screenSupportsHDR = UIScreen.main.potentialEDRHeadroom > 1
         video = StreamVideoDecoder(framebuffer: framebuffer) { [weak self] in
             guard let self else { return }
             self.delegate?.sunshineClientDidUpdateFrame(self)
@@ -92,6 +99,16 @@ final class SunshineClient: RemoteClient {
     /// Call on the main thread.
     func start() {
         controllers.start()
+        // The hardware decoder stops in the background; Picture in Picture decodes on its own there.
+        let center = NotificationCenter.default
+        appObservers.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification,
+                                               object: nil, queue: .main) { [weak self] _ in
+            self?.video.setSuspended(true)
+        })
+        appObservers.append(center.addObserver(forName: UIApplication.willEnterForegroundNotification,
+                                               object: nil, queue: .main) { [weak self] _ in
+            self?.video.setSuspended(false)
+        })
         task = Task.detached(priority: .userInitiated) { [weak self] in
             await self?.run()
         }
@@ -108,6 +125,8 @@ final class SunshineClient: RemoteClient {
         releaseInput()
         chooseApp(nil)
         controllers.stop()
+        appObservers.forEach { NotificationCenter.default.removeObserver($0) }
+        appObservers.removeAll()
         t?.cancel()
         a?.invalidate()
         StreamEngine.shared.stop(self)
@@ -283,7 +302,13 @@ final class SunshineClient: RemoteClient {
         let width = config.width, height = config.height, fps = config.fps
         let key = GSCrypto.random(16)
         let keyID = UInt32.random(in: 1..<0x7FFF_FFFF)
-        let extra = String(cString: LiGetLaunchUrlQueryParameters())
+        let hevc = StreamVideoDecoder.supportsHEVC && config.codec != .h264
+        let hdr = hevc && config.hdr && screenSupportsHDR
+        var extra = String(cString: LiGetLaunchUrlQueryParameters())
+        if hdr {
+            extra += "&hdrMode=1&clientHdrCapVersion=0&clientHdrCapSupportedFlagsInUint32=0"
+                + "&clientHdrCapMetaDataId=NV_STATIC_METADATA_TYPE_1&clientHdrCapDisplayData=0x0x0x0x0x0x0x0x0x0x0"
+        }
         let common: [(String, String)] = [
             ("mode", "\(width)x\(height)x\(fps)"),
             ("additionalStates", "1"),
@@ -352,12 +377,12 @@ final class SunshineClient: RemoteClient {
         stream.packetSize = 1392
         stream.streamingRemotely = STREAM_CFG_AUTO
         stream.audioConfiguration = Self.stereo
-        let hevc = StreamVideoDecoder.supportsHEVC && config.codec != .h264
         stream.supportedVideoFormats = config.codec == .hevc && hevc
             ? VIDEO_FORMAT_H265
             : VIDEO_FORMAT_H264 | (hevc ? VIDEO_FORMAT_H265 : 0)
+        if hdr { stream.supportedVideoFormats |= VIDEO_FORMAT_H265_MAIN10 }
         stream.clientRefreshRateX100 = Int32(refreshRate * 100)
-        stream.colorSpace = COLORSPACE_REC_709
+        stream.colorSpace = hdr ? COLORSPACE_REC_2020 : COLORSPACE_REC_709
         stream.colorRange = COLOR_RANGE_LIMITED
         // Audio is encrypted; video only if the PC asks (it does away from home).
         stream.encryptionFlags = ENCFLG_AUDIO
@@ -450,6 +475,47 @@ final class SunshineClient: RemoteClient {
         }
         report(.disconnected(GameStreamError.stream(message)))
         StreamEngine.shared.stop(self)
+    }
+
+    fileprivate func hdrModeChanged(_ enabled: Bool) {
+        guard enabled else { return }
+        var metadata = SS_HDR_METADATA()
+        if LiGetHdrMetadata(&metadata), metadata.maxDisplayLuminance > 0 {
+            framebuffer.hdrLuminance = (Float(metadata.minDisplayLuminance) / 10_000, Float(metadata.maxDisplayLuminance))
+        }
+    }
+
+    // MARK: Picture in Picture and stats
+
+    /// Sends the compressed video to Picture in Picture too (nil stops).
+    func setPictureInPictureTap(_ tap: ((CMSampleBuffer) -> Void)?) {
+        video.setTap(tap)
+    }
+
+    /// Extra lines for the stats overlay, covering the time since the last call.
+    func statLines() -> [StatLine] {
+        let w = video.takeWindow()
+        var lines: [StatLine] = []
+        func ms(_ total: Double, _ count: Int) -> String {
+            String(format: "%.1f ms", total / Double(max(1, count)))
+        }
+        if w.hostSamples > 0 { lines.append(StatLine(label: "PC Encode", value: ms(w.hostLatency, w.hostSamples))) }
+        if w.frames > 0 {
+            lines.append(StatLine(label: "Network", value: ms(w.network, w.frames)))
+            lines.append(StatLine(label: "Queue", value: ms(w.queue, w.frames)))
+        }
+        if w.decoded > 0 { lines.append(StatLine(label: "Decode", value: ms(w.decode, w.decoded))) }
+        lines.append(StatLine(label: "Dropped", value: w.dropped == 0 ? "None" : "\(w.dropped) frames"))
+        if streaming {
+            var rtp = RTP_VIDEO_STATS()
+            LiGetRTPVideoStats(&rtp)
+            if rtp.packetCountVideo > 0 {
+                let lost = Double(rtp.packetCountFecFailed) / Double(rtp.packetCountVideo) * 100
+                lines.append(StatLine(label: "Packet Loss", value: String(format: "%.2f%%", lost)))
+            }
+        }
+        lines.append(StatLine(label: "Bitrate Limit", value: "\(config.bitrateKbps / 1000) Mbps"))
+        return lines
     }
 
     fileprivate func startAudio(_ opus: OPUS_MULTISTREAM_CONFIGURATION) -> Int32 {
@@ -672,6 +738,7 @@ final class StreamEngine {
                 listener.stageFailed = { stage, code in streamClient?.stageFailed(stage, code: code) }
                 listener.connectionStarted = { streamClient?.connectionStarted() }
                 listener.connectionTerminated = { code in streamClient?.connectionTerminated(code) }
+                listener.setHdrMode = { enabled in streamClient?.hdrModeChanged(enabled) }
                 listener.rumble = { number, low, high in
                     streamClient?.controllers.rumble(controller: number, low: low, high: high)
                 }

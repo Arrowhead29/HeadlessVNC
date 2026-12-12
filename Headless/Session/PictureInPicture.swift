@@ -51,6 +51,8 @@ final class PictureInPicture: NSObject {
     private var needsFrame = true
     private var playing = true
     private var active = false
+    /// Sunshine: compressed video is enqueued directly (see `enqueueCompressed`).
+    private var compressed = false
 
     // Frame queue only.
     private var pool: CVPixelBufferPool?
@@ -148,6 +150,30 @@ final class PictureInPicture: NSObject {
         lock.unlock()
     }
 
+    /// Switch between drawing frames here and taking the stream's compressed video.
+    func setCompressedSource(_ on: Bool) {
+        lock.lock()
+        let changed = compressed != on
+        compressed = on
+        needsFrame = true
+        lock.unlock()
+        guard changed else { return }
+        queue.async { [weak self] in self?.videoRenderer?.flush() }
+    }
+
+    /// A compressed H.264 / HEVC frame from the stream (any thread). The floating window decodes
+    /// it itself, HDR included, and keeps doing so in the background.
+    func enqueueCompressed(_ sample: CMSampleBuffer) {
+        lock.lock()
+        let on = compressed && playing
+        lock.unlock()
+        guard on, let renderer = videoRenderer else { return }
+        if renderer.status == .failed || renderer.requiresFlushToResumeDecoding {
+            renderer.flush()
+        }
+        renderer.enqueue(sample)
+    }
+
     func setNeedsFrame() {
         lock.lock()
         needsFrame = true
@@ -174,9 +200,10 @@ final class PictureInPicture: NSObject {
         let pointer = self.pointer
         let force = needsFrame
         let playing = self.playing
+        let compressed = self.compressed
         needsFrame = false
         lock.unlock()
-        guard let fb, playing else { return }
+        guard let fb, playing, !compressed else { return }
 
         var buffer: CVPixelBuffer?
         if let video = fb.consumeVideo(for: self) {

@@ -22,15 +22,17 @@ struct SessionView: View {
                 // top half shows what's on the TV and the bottom half is the deck; otherwise a slim
                 // header sits above a full-height deck.
                 let onTV = !model.showsDesktopOnPhone
-                let tvSplit = onTV && laptopPose && fold != nil
-                let topHeight = onTV
+                // Playing on the TV with a controller: the whole iPhone is a quiet status panel.
+                let gamepadTV = model.playsWithControllerOnTV
+                let tvSplit = onTV && laptopPose && fold != nil && !gamepadTV
+                let topHeight = gamepadTV ? geo.size.height : onTV
                     ? (tvSplit ? split.top : insets.top + 100)
                     : (model.laptopMode ? split.top : geo.size.height)
                 VStack(spacing: 0) {
-                    screenArea(topInset: insets.top, onTV: onTV, roomy: tvSplit)
+                    screenArea(topInset: insets.top, onTV: onTV, roomy: tvSplit || gamepadTV)
                         .frame(height: topHeight)
                         .clipped()
-                    if onTV || model.laptopMode {
+                    if (onTV || model.laptopMode) && !gamepadTV {
                         if !onTV || tvSplit {
                             Color.black.frame(height: split.gap)
                         }
@@ -153,7 +155,9 @@ struct SessionView: View {
             RemoteScreenRepresentable(model: model)
             if onTV {
                 TVStatusPanel(name: model.externalDisplayName, computer: model.host.displayName, roomy: roomy,
-                              topInset: topInset)
+                              topInset: topInset,
+                              controller: model.playsWithControllerOnTV ? model.controllerName : nil,
+                              onShowDeck: { model.showDeckOnTV() })
                     .transition(.opacity)
             }
             if model.phase == .connected {
@@ -547,11 +551,19 @@ struct ConnectionStatsView: View {
             row("Latency", stats.map { s in s.latencyMs.map { "\(Int($0.rounded())) ms" } ?? "Measuring\u{2026}" } ?? "\u{2014}")
             row("Frame Rate", stats.map { "\(Int($0.framesPerSecond.rounded())) fps" } ?? "\u{2014}")
             row("Download", stats.map { Self.rate($0.downloadRate) } ?? "\u{2014}")
-            row("Upload", stats.map { Self.rate($0.uploadRate) } ?? "\u{2014}")
+            if stats?.details.isEmpty ?? true {
+                row("Upload", stats.map { Self.rate($0.uploadRate) } ?? "\u{2014}")
+            }
             row("Data Used", stats.map { ByteCountFormatter.string(fromByteCount: Int64($0.totalReceived), countStyle: .file) } ?? "\u{2014}")
             row("Resolution", stats?.resolution ?? "\u{2014}")
             row("Encoding", stats?.encoding ?? "\u{2014}")
             row("Route", stats?.route ?? "\u{2014}")
+            if let details = stats?.details, !details.isEmpty {
+                Divider().padding(.vertical, 2)
+                ForEach(details, id: \.label) { line in
+                    row(line.label, line.value)
+                }
+            }
             if let network = stats?.network, !network.isEmpty {
                 Text(network)
                     .font(.caption2)
@@ -596,13 +608,39 @@ private struct TVStatusPanel: View {
     /// Half the screen (folded like a laptop) rather than a slim header.
     let roomy: Bool
     let topInset: CGFloat
+    /// Playing with a game controller: its name.
+    var controller: String? = nil
+    var onShowDeck: () -> Void = {}
 
-    private var title: String { name.map { "Showing on \($0)" } ?? "Showing on Your TV" }
+    private var title: String {
+        if controller != nil { return name.map { "Playing on \($0)" } ?? "Playing on Your TV" }
+        return name.map { "Showing on \($0)" } ?? "Showing on Your TV"
+    }
 
     var body: some View {
         ZStack {
             LinearGradient(colors: [Color(white: 0.13), Color(white: 0.07)], startPoint: .top, endPoint: .bottom)
-            if roomy {
+            if let controller {
+                VStack(spacing: 14) {
+                    Image(systemName: "gamecontroller.fill")
+                        .font(.system(size: 52, weight: .light))
+                        .foregroundStyle(Palette.ember)
+                        .symbolEffect(.pulse, options: .repeating.speed(0.4))
+                    Text(title)
+                        .font(.title3.weight(.semibold))
+                    Text("\(controller) is connected. Everything you press goes to \(computer).")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 340)
+                    Button("Show Trackpad and Keyboard", action: onShowDeck)
+                        .secondaryButtonStyle()
+                        .controlSize(.large)
+                        .padding(.top, 6)
+                }
+                .padding(.horizontal, 24)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if roomy {
                 VStack(spacing: 12) {
                     Image(systemName: "tv.inset.filled")
                         .font(.system(size: 52, weight: .light))

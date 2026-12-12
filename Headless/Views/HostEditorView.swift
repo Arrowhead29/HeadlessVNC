@@ -197,6 +197,8 @@ struct HostEditorView: View {
                                 Text(codec.title).tag(codec)
                             }
                         }
+                        Toggle("HDR", isOn: $host.hdr)
+                            .disabled(host.videoCodec == .h264)
                     } else {
                         Picker("Quality", selection: $host.quality) {
                             ForEach(StreamQuality.allCases) { q in
@@ -216,7 +218,7 @@ struct HostEditorView: View {
                     Text(host.usesSunshine ? "Stream & Input" : "Display & Input")
                 } footer: {
                     if host.usesSunshine {
-                        Text("1080p at 60 fps suits most screens and TVs. Higher settings need a strong Wi-Fi connection.")
+                        Text("1080p at 60 fps suits most screens and TVs. Higher settings need a strong Wi-Fi connection. HDR needs HDR turned on in the PC\u{2019}s Windows display settings, an HDR screen here, and HEVC.")
                     } else {
                         Text(host.isMac
                              ? "Use Balanced or Low bandwidth when connecting away from home."

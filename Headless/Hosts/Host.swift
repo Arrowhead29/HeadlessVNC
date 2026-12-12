@@ -110,6 +110,8 @@ struct Host: Identifiable, Codable, Hashable {
     var playAudioOnPC = false
     /// Let Sunshine change game settings to match the stream.
     var optimizeGameSettings = false
+    /// Stream in HDR when the PC and this screen support it.
+    var hdr = false
 
     static let defaultSunshinePort = 47989
 
@@ -140,7 +142,7 @@ struct Host: Identifiable, Codable, Hashable {
         case id, name, address, port, rememberPassword, quality, inputMode, commandSendsControl, lastConnected
         case awayAddress, awayPort, macAddress, username, kind, tileColor, tileSymbol
         case connection, sunshinePort, streamResolution, streamFPS
-        case streamBitrate, videoCodec, sunshineOpens, gameMouse, playAudioOnPC, optimizeGameSettings
+        case streamBitrate, videoCodec, sunshineOpens, gameMouse, playAudioOnPC, optimizeGameSettings, hdr
     }
 
     init(from decoder: Decoder) throws {
@@ -171,6 +173,7 @@ struct Host: Identifiable, Codable, Hashable {
         gameMouse = (try? c.decodeIfPresent(Bool.self, forKey: .gameMouse)) ?? false
         playAudioOnPC = (try? c.decodeIfPresent(Bool.self, forKey: .playAudioOnPC)) ?? false
         optimizeGameSettings = (try? c.decodeIfPresent(Bool.self, forKey: .optimizeGameSettings)) ?? false
+        hdr = (try? c.decodeIfPresent(Bool.self, forKey: .hdr)) ?? false
     }
 
     var tile: TileColor { tileColor ?? .orange }
