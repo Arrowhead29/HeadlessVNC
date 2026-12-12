@@ -104,10 +104,22 @@ Headless/
   Session/      Session model, Metal view + shaders, gestures, keyboards, toolbar
   Hosts/        Host model, JSON store, Keychain, thumbnails
   Discovery/    Subnet sweep + Bonjour
+  GameStream/   Sunshine support: pairing, server API, video/audio, input (Headless's own code)
+  Vendor/       Third-party code, kept separate (see below)
   Views/        Host grid, editor, scan, settings
 Config/         Info.plist additions, bridging header
 Tools/protocol-tests/   Python mirror of the RFB core + tests against a real VNC server
 ```
+
+## Sunshine and third-party code
+
+Each computer can connect with VNC or with Sunshine (Moonlight's game-streaming server).
+Sunshine streaming uses [moonlight-common-c](https://github.com/moonlight-stream/moonlight-common-c),
+vendored unchanged except for its crypto backend in `Headless/Vendor/MoonlightCommon`. That
+library is **GPLv3**, so a build that includes it is GPLv3 as a whole; that's fine for personal
+use. Everything in `Headless/GameStream` is Headless's own code and talks to the library only
+through `Limelight.h`, so the folder can later be replaced by an in-house implementation (for
+example, for an App Store release under another license).
 
 ## Verified
 

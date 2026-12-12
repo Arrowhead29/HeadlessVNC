@@ -10,6 +10,9 @@ struct HostEditorView: View {
     @State private var password: String
     @State private var awayText: String
     @State private var showAwayGuide = false
+    @State private var sunshinePortText: String
+    @State private var paired: Bool
+    @State private var confirmForget = false
     let isNew: Bool
 
     init(host: Host, isNew: Bool) {
@@ -18,7 +21,10 @@ struct HostEditorView: View {
         _addressText = State(initialValue: host.address)
         _portText = State(initialValue: String(host.port))
         _password = State(initialValue: Keychain.password(for: host.id) ?? "")
-        _awayText = State(initialValue: host.hasAwayAddress ? host.awayEndpointDescription : "")
+        _awayText = State(initialValue: host.hasAwayAddress
+                          ? (host.usesSunshine ? host.awayAddress : host.awayEndpointDescription) : "")
+        _sunshinePortText = State(initialValue: String(host.sunshinePort))
+        _paired = State(initialValue: SunshinePairings.isPaired(host.id))
     }
 
     private var canSave: Bool {
@@ -29,13 +35,33 @@ struct HostEditorView: View {
         NavigationStack {
             Form {
                 Section {
+                    Picker("Connect With", selection: $host.connection) {
+                        ForEach(ConnectionMethod.allCases) { method in
+                            Text(method.title).tag(method)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                } header: {
+                    Text("Connect With")
+                } footer: {
+                    Text(host.usesSunshine
+                         ? "Sunshine streams the PC like a video, with sound \u{2014} smooth enough for games. Needs Sunshine installed on the PC."
+                         : "VNC works with TightVNC on a PC, or Screen Sharing on a Mac. Best for working on the desktop.")
+                }
+
+                Section {
                     TextField("Name (optional)", text: $host.name)
                     TextField("IP address or host name", text: $addressText)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                    TextField("Port", text: $portText)
-                        .keyboardType(.numberPad)
+                    if host.usesSunshine {
+                        TextField("Port", text: $sunshinePortText)
+                            .keyboardType(.numberPad)
+                    } else {
+                        TextField("Port", text: $portText)
+                            .keyboardType(.numberPad)
+                    }
                     Picker("Type", selection: $host.kind) {
                         Text("PC").tag(ComputerKind.pc)
                         Text("Mac").tag(ComputerKind.mac)
@@ -44,7 +70,9 @@ struct HostEditorView: View {
                 } header: {
                     Text("Computer")
                 } footer: {
-                    Text("VNC servers listen on port 5900 by default. You can also type an address like 192.168.1.20:5901.")
+                    Text(host.usesSunshine
+                         ? "Sunshine uses port 47989 unless you changed it in Sunshine\u{2019}s settings."
+                         : "VNC servers listen on port 5900 by default. You can also type an address like 192.168.1.20:5901.")
                 }
 
                 Section {
@@ -57,19 +85,23 @@ struct HostEditorView: View {
                 }
 
                 Section {
-                    TextField("Public IP and port", text: $awayText)
+                    TextField(host.usesSunshine ? "Away address" : "Public IP and port", text: $awayText)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                    Button {
-                        showAwayGuide = true
-                    } label: {
-                        Label("Set Up Step by Step", systemImage: "globe")
+                    if !host.usesSunshine {
+                        Button {
+                            showAwayGuide = true
+                        } label: {
+                            Label("Set Up Step by Step", systemImage: "globe")
+                        }
                     }
                 } header: {
                     Text("Away From Home")
                 } footer: {
-                    Text("Optional. Headless tries the home address first, then this one, like 203.0.113.7:49152.")
+                    Text(host.usesSunshine
+                         ? "Optional. Another address for this PC that works away from home, like its Tailscale address. Headless tries the home address first."
+                         : "Optional. Headless tries the home address first, then this one, like 203.0.113.7:49152.")
                 }
 
                 Section {
@@ -88,6 +120,30 @@ struct HostEditorView: View {
                     Text("Optional. Lets Headless turn on this PC when it\u{2019}s asleep. On the PC, open Command Prompt and type **getmac /v**, then copy the Physical Address of the adapter it\u{2019}s connected with (Ethernet works best).")
                 }
 
+                if host.usesSunshine {
+                    Section {
+                        if paired {
+                            Label("Paired", systemImage: "checkmark.seal.fill")
+                                .foregroundStyle(.green)
+                            Button("Forget Pairing", role: .destructive) { confirmForget = true }
+                        } else {
+                            Label("Not paired yet", systemImage: "link.badge.plus")
+                                .foregroundStyle(.secondary)
+                        }
+                    } header: {
+                        Text("Pairing")
+                    } footer: {
+                        Text("The first time you connect, Headless shows a 4-digit PIN. On the PC, open Sunshine\u{2019}s web page (https://localhost:47990), choose PIN, and type it in. You only do this once.")
+                    }
+                    .confirmationDialog("Forget pairing with this PC?", isPresented: $confirmForget, titleVisibility: .visible) {
+                        Button("Forget Pairing", role: .destructive) {
+                            SunshinePairings.setCertificate(nil, for: host.id)
+                            paired = false
+                        }
+                    } message: {
+                        Text("You\u{2019}ll get a new PIN to enter on the PC next time. To remove Headless from the PC too, delete it under Clients in Sunshine.")
+                    }
+                } else {
                 Section {
                     if host.isMac {
                         TextField("Mac user name", text: $host.username)
@@ -110,11 +166,25 @@ struct HostEditorView: View {
                         Text("Saved in the iOS Keychain on this device only. Classic VNC passwords use at most 8 characters.")
                     }
                 }
+                }
 
                 Section {
-                    Picker("Quality", selection: $host.quality) {
-                        ForEach(StreamQuality.allCases) { q in
-                            Text(q.title).tag(q)
+                    if host.usesSunshine {
+                        Picker("Resolution", selection: $host.streamResolution) {
+                            ForEach(StreamResolution.allCases) { r in
+                                Text(r.title).tag(r)
+                            }
+                        }
+                        Picker("Frame Rate", selection: $host.streamFPS) {
+                            Text("30 fps").tag(30)
+                            Text("60 fps").tag(60)
+                            Text("120 fps").tag(120)
+                        }
+                    } else {
+                        Picker("Quality", selection: $host.quality) {
+                            ForEach(StreamQuality.allCases) { q in
+                                Text(q.title).tag(q)
+                            }
                         }
                     }
                     Picker("Start in", selection: $host.inputMode) {
@@ -128,9 +198,13 @@ struct HostEditorView: View {
                 } header: {
                     Text("Display & Input")
                 } footer: {
-                    Text(host.isMac
-                         ? "Use Balanced or Low bandwidth when connecting away from home."
-                         : "Use Balanced or Low bandwidth when connecting away from home. With ⌘ → Ctrl on, ⌘C / ⌘V work like Ctrl+C / Ctrl+V on Windows.")
+                    if host.usesSunshine {
+                        Text("1080p at 60 fps suits most screens and TVs. Higher settings need a strong Wi-Fi connection.")
+                    } else {
+                        Text(host.isMac
+                             ? "Use Balanced or Low bandwidth when connecting away from home."
+                             : "Use Balanced or Low bandwidth when connecting away from home. With ⌘ → Ctrl on, ⌘C / ⌘V work like Ctrl+C / Ctrl+V on Windows.")
+                    }
                 }
             }
             .sheet(isPresented: $showAwayGuide) {
@@ -162,8 +236,15 @@ struct HostEditorView: View {
     private func save() {
         let parsed = Host.parseAddress(addressText)
         host.address = parsed.host
-        let port = parsed.port ?? Int(portText.trimmingCharacters(in: .whitespaces)) ?? 5900
-        host.port = min(max(port, 1), 65535)
+        if host.usesSunshine {
+            let parts = addressText.trimmingCharacters(in: .whitespaces).split(separator: ":")
+            let typed = parts.count == 2 ? Int(parts[1]) : nil
+            let port = typed ?? Int(sunshinePortText.trimmingCharacters(in: .whitespaces)) ?? Host.defaultSunshinePort
+            host.sunshinePort = min(max(port, 1), 65535)
+        } else {
+            let port = parsed.port ?? Int(portText.trimmingCharacters(in: .whitespaces)) ?? 5900
+            host.port = min(max(port, 1), 65535)
+        }
         host.name = host.name.trimmingCharacters(in: .whitespacesAndNewlines)
         host.username = host.username.trimmingCharacters(in: .whitespaces)
         if let mac = host.wakeMAC {
@@ -178,9 +259,13 @@ struct HostEditorView: View {
         } else {
             let parsed = Host.parseAddress(away)
             host.awayAddress = parsed.host
-            host.awayPort = parsed.port.map { min(max($0, 1), 65535) }
+            if !host.usesSunshine {
+                host.awayPort = parsed.port.map { min(max($0, 1), 65535) }
+            }
         }
-        Keychain.setPassword(host.rememberPassword ? password : nil, for: host.id)
+        if !host.usesSunshine {
+            Keychain.setPassword(host.rememberPassword ? password : nil, for: host.id)
+        }
         store.upsert(host)
         dismiss()
     }

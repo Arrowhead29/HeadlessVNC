@@ -3,6 +3,7 @@ import Foundation
 import Observation
 import SwiftUI
 import UIKit
+import VideoToolbox
 
 /// What the bottom half shows in laptop mode.
 /// Owns one remote session: the RFB client, connection state, and all input sent to the computer.
@@ -12,6 +13,8 @@ final class SessionModel: Identifiable {
         case connecting(String)
         case connected
         case needsPassword(message: String?)
+        /// Sunshine: waiting for this PIN to be typed in on the PC.
+        case pairing(pin: String)
         case failed(String)
         case paused
     }
@@ -61,7 +64,8 @@ final class SessionModel: Identifiable {
     @ObservationIgnored private var statsTick = 0
     @ObservationIgnored private var lastStatsSample: (time: CFTimeInterval, updates: UInt64, received: UInt64, sent: UInt64)?
 
-    @ObservationIgnored private(set) var client: RFBClient?
+    @ObservationIgnored private(set) var client: RemoteClient?
+    @ObservationIgnored private var lastVideoGeneration = -1
     @ObservationIgnored private(set) var files: FileTransferService?
     @ObservationIgnored weak var canvas: SessionCanvasView?
     @ObservationIgnored private var password: String?
@@ -139,6 +143,7 @@ final class SessionModel: Identifiable {
     func attach(canvas: SessionCanvasView) {
         self.canvas = canvas
         canvas.screen.fillsScreen = fillScreen
+        canvas.screen.drawsPointer = !host.usesSunshine
         if let client { canvas.screen.attach(framebuffer: client.framebuffer) }
         applyScreenSelection(recenterPointer: false)
         pictureInPicture.install(in: canvas)
@@ -156,9 +161,12 @@ final class SessionModel: Identifiable {
     }
 
     func connect() {
-        client?.delegate = nil
-        client?.stop()
+        client?.cancel()
         phase = .connecting(connectingMessage)
+        if host.usesSunshine {
+            connectSunshine()
+            return
+        }
         var config = RFBClient.Config(
             host: host.address,
             port: UInt16(clamping: host.port),
@@ -183,6 +191,36 @@ final class SessionModel: Identifiable {
         c.start()
     }
 
+    private func connectSunshine() {
+        let size = host.streamResolution.size
+        let away = host.awayAddress.trimmingCharacters(in: .whitespaces)
+        let config = SunshineClient.Config(
+            hostID: host.id,
+            name: host.displayName,
+            address: host.address,
+            awayAddress: away.isEmpty ? nil : away,
+            port: host.sunshinePort,
+            width: size.width,
+            height: size.height,
+            fps: host.streamFPS,
+            bitrateKbps: SunshineClient.automaticBitrate(width: size.width, height: size.height, fps: host.streamFPS)
+        )
+        let c = SunshineClient(config: config, isMac: host.isMac)
+        c.delegate = self
+        client = c
+        files = nil
+        canTransferFiles = false
+        lastVideoGeneration = -1
+        screen?.drawsPointer = false
+        externalScreen?.drawsPointer = false
+        screen?.attach(framebuffer: c.framebuffer)
+        externalScreen?.attach(framebuffer: c.framebuffer)
+        pictureInPicture.setFramebuffer(c.framebuffer)
+        if PictureInPicture.isSupported { pictureInPicture.activateAudioSession() }
+        lastStatsSample = nil
+        c.start()
+    }
+
     private var connectingMessage: String {
         wakeDeadline != nil ? "Waiting for \(host.displayName) to wake up\u{2026}" : "Connecting to \(host.displayName)\u{2026}"
     }
@@ -192,8 +230,7 @@ final class SessionModel: Identifiable {
     /// Sends a wake signal, then keeps trying to connect while the PC starts up.
     func wakeAndConnect() {
         guard host.canWake else { return }
-        client?.delegate = nil
-        client?.stop()
+        client?.cancel()
         client = nil
         wakeDeadline = CACurrentMediaTime() + 75
         phase = .connecting("Waking \(host.displayName)\u{2026}")
@@ -298,6 +335,7 @@ final class SessionModel: Identifiable {
         externalScreen = view
         view.fillsScreen = false
         view.pointerAssist = AppSettings.tvPointer
+        view.drawsPointer = !host.usesSunshine
         if let client { view.attach(framebuffer: client.framebuffer) }
         view.setCursor(lastCursor)
         view.cursorPosition = pointer
@@ -374,8 +412,7 @@ final class SessionModel: Identifiable {
         takeSnapshot()
         releaseAllInput()
         stopScrollMomentum()
-        client?.delegate = nil
-        client?.stop()
+        client?.cancel()
         client = nil
         files = nil
         canTransferFiles = false
@@ -669,6 +706,10 @@ final class SessionModel: Identifiable {
     }
 
     func typeText(_ text: String, modifiers: [UInt32] = []) {
+        if modifiers.isEmpty, let sunshine = client as? SunshineClient {
+            sunshine.sendText(text)
+            return
+        }
         for scalar in text.unicodeScalars {
             if scalar == "…" {
                 for _ in 0..<3 { tapKey(0x2E, modifiers: modifiers) }
@@ -699,6 +740,10 @@ final class SessionModel: Identifiable {
     /// (e.g. the Windows login screen).
     func typeClipboard() {
         guard let text = UIPasteboard.general.string, !text.isEmpty, let client else { return }
+        if let sunshine = client as? SunshineClient {
+            sunshine.sendText(String(text.prefix(10_000)))
+            return
+        }
         let chars = Array(text.unicodeScalars.prefix(10_000))
         DispatchQueue.global(qos: .userInitiated).async {
             for scalar in chars {
@@ -797,17 +842,26 @@ extension SessionModel: RFBClientDelegate {
     func rfbClient(_ client: RFBClient, didResizeTo width: Int, height: Int) {
         DispatchQueue.main.async { [weak self] in
             guard let self, client === self.client else { return }
-            if self.pointer == .zero || self.pointer.x >= CGFloat(width) || self.pointer.y >= CGFloat(height) {
-                self.pointer = CGPoint(x: width / 2, y: height / 2)
-            }
-            self.screen?.cursorPosition = self.pointer
-            self.screen?.framebufferDidResize()
-            self.externalScreen?.framebufferDidResize()
-            self.applyScreenSelection(recenterPointer: false)
+            self.framebufferResized(width: width, height: height)
         }
     }
 
+    fileprivate func framebufferResized(width: Int, height: Int) {
+        if pointer == .zero || pointer.x >= CGFloat(width) || pointer.y >= CGFloat(height) {
+            pointer = CGPoint(x: width / 2, y: height / 2)
+        }
+        screen?.cursorPosition = pointer
+        screen?.framebufferDidResize()
+        externalScreen?.framebufferDidResize()
+        applyScreenSelection(recenterPointer: false)
+    }
+
     func rfbClientDidUpdateFramebuffer(_ client: RFBClient) {
+        scheduleRedraw()
+    }
+
+    /// Coalesces frame updates into one redraw per main-thread turn.
+    fileprivate func scheduleRedraw() {
         redrawLock.lock()
         let alreadyPending = redrawPending
         redrawPending = true
@@ -818,6 +872,14 @@ extension SessionModel: RFBClientDelegate {
             self.redrawLock.lock()
             self.redrawPending = false
             self.redrawLock.unlock()
+            // Sunshine: the picture size is known from the first frame.
+            if let video = self.client as? SunshineClient {
+                let fb = video.framebuffer
+                if fb.generation != self.lastVideoGeneration, fb.width > 1 {
+                    self.lastVideoGeneration = fb.generation
+                    self.framebufferResized(width: fb.width, height: fb.height)
+                }
+            }
             // While a TV shows the PC, the iPhone's copy is hidden: skip drawing it.
             if self.showsDesktopOnPhone { self.screen?.setNeedsDisplay() }
             self.externalScreen?.setNeedsDisplay()
@@ -869,6 +931,45 @@ extension SessionModel: RFBClientDelegate {
     }
 }
 
+// MARK: - SunshineClientDelegate (called on any thread)
+
+extension SessionModel: SunshineClientDelegate {
+    func sunshineClient(_ client: SunshineClient, didChangeState state: SunshineClient.State) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, client === self.client else { return }
+            switch state {
+            case .connecting(let text):
+                self.phase = .connecting(self.wakeDeadline != nil ? self.connectingMessage : text)
+            case .pairing(let pin):
+                self.wakeDeadline = nil
+                self.phase = .pairing(pin: pin)
+                Haptics.tap()
+            case .connected:
+                self.wakeDeadline = nil
+                self.desktopName = self.host.displayName
+                self.phase = .connected
+                self.hasConnectedOnce = true
+                self.canTransferFiles = false
+                self.asksForUsername = false
+                self.screens = []
+                self.selectedScreen = nil
+                self.canvas?.applyComputerKind(isMac: self.isMac)
+                self.onConnected?(nil, self.isMac)
+                Haptics.success()
+            case .disconnected(let error):
+                guard let error else { return }
+                if self.handleWakeRetry(after: error) { return }
+                self.phase = .failed(error.localizedDescription)
+                self.keyboardVisible = false
+            }
+        }
+    }
+
+    func sunshineClientDidUpdateFrame(_ client: SunshineClient) {
+        scheduleRedraw()
+    }
+}
+
 // MARK: - Haptics
 
 /// CADisplayLink needs an Objective-C target; this forwards ticks to a closure.
@@ -899,6 +1000,12 @@ enum Haptics {
 
 extension Framebuffer {
     func snapshot(maxWidth: Int) -> CGImage? {
+        if let frame = currentVideoFrame {
+            var image: CGImage?
+            VTCreateCGImageFromCVPixelBuffer(frame, options: nil, imageOut: &image)
+            guard let image else { return nil }
+            return Self.scaled(image, maxWidth: maxWidth)
+        }
         var w = 0
         var h = 0
         let data: Data = withLockedPixels { base, stride in
@@ -912,6 +1019,13 @@ extension Framebuffer {
         guard let full = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4,
                                  space: space, bitmapInfo: CGBitmapInfo(rawValue: info), provider: provider,
                                  decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { return nil }
+        return Self.scaled(full, maxWidth: maxWidth)
+    }
+
+    private static func scaled(_ full: CGImage, maxWidth: Int) -> CGImage? {
+        let w = full.width, h = full.height
+        let space = CGColorSpaceCreateDeviceRGB()
+        let info = CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
         let scale = min(1.0, Double(maxWidth) / Double(w))
         let tw = max(1, Int(Double(w) * scale))
         let th = max(1, Int(Double(h) * scale))

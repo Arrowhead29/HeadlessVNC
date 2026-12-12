@@ -1,3 +1,4 @@
+import CoreVideo
 import MetalKit
 import UIKit
 
@@ -52,6 +53,11 @@ final class RemoteScreenView: MTKView {
             setNeedsDisplay()
         }
     }
+    /// Off when the PC draws its own pointer into the picture (Sunshine).
+    var drawsPointer = true {
+        didSet { if drawsPointer != oldValue { setNeedsDisplay() } }
+    }
+
     /// How much bigger the pointer is drawn with pointer assist.
     static let assistedPointerScale: CGFloat = 2
     private(set) var pointerIdleHidden = false
@@ -393,6 +399,31 @@ final class ScreenRenderer: NSObject, MTKViewDelegate {
     func resetTexture() {
         texture = nil
         textureGeneration = -1
+        videoTexture = nil
+    }
+
+    /// Sunshine video frames go straight from the decoder to the GPU.
+    private var textureCache: CVMetalTextureCache?
+    /// Keeps the frame the texture points at alive while it's on screen.
+    private var videoTexture: CVMetalTexture?
+
+    /// Returns true if the framebuffer is showing video (and the texture is up to date).
+    private func uploadVideo(_ fb: Framebuffer) -> Bool {
+        guard let video = fb.consumeVideo(for: self) else { return false }
+        guard video.isNew || texture == nil || videoTexture == nil else { return true }
+        if textureCache == nil {
+            CVMetalTextureCacheCreate(nil, nil, device, nil, &textureCache)
+        }
+        guard let textureCache else { return true }
+        let w = CVPixelBufferGetWidth(video.frame), h = CVPixelBufferGetHeight(video.frame)
+        var cvTexture: CVMetalTexture?
+        CVMetalTextureCacheCreateTextureFromImage(nil, textureCache, video.frame, nil, .bgra8Unorm, w, h, 0, &cvTexture)
+        if let cvTexture, let t = CVMetalTextureGetTexture(cvTexture) {
+            videoTexture = cvTexture
+            texture = t
+            textureGeneration = video.generation
+        }
+        return true
     }
 
     func setCursor(_ c: RemoteCursor?) {
@@ -418,6 +449,11 @@ final class ScreenRenderer: NSObject, MTKViewDelegate {
     }
 
     private func upload(_ fb: Framebuffer) {
+        if uploadVideo(fb) { return }
+        if videoTexture != nil {
+            videoTexture = nil
+            texture = nil
+        }
         fb.consume(for: self) { pixels, width, height, generation, dirty in
             guard width > 0, height > 0 else { return }
             if texture == nil || generation != textureGeneration {
@@ -485,7 +521,7 @@ final class ScreenRenderer: NSObject, MTKViewDelegate {
             let tip = screen.viewPoint(fromFramebuffer: screen.cursorPosition)
             let assist: CGFloat = screen.pointerAssist ? RemoteScreenView.assistedPointerScale : 1
             var cursorQuad: (texture: MTLTexture, rect: CGRect)?
-            if screen.pointerAssist && screen.pointerIdleHidden {
+            if !screen.drawsPointer || (screen.pointerAssist && screen.pointerIdleHidden) {
                 cursorQuad = nil
             } else if let cursorTexture, let cursor {
                 // Keep the pointer legible when the desktop is scaled way down.

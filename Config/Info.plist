@@ -5,7 +5,7 @@
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Headless connects to computers on your network, can scan it to find VNC servers, and can wake them from sleep.</string>
+	<string>Headless connects to computers on your network (VNC and Sunshine), can scan it to find VNC servers, and can wake them from sleep.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_rfb._tcp</string>
@@ -14,6 +14,13 @@
 	<array>
 		<string>audio</string>
 	</array>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 </dict>

@@ -1,5 +1,6 @@
 import Foundation
 import CoreGraphics
+import CoreVideo
 
 /// RFB encoding numbers (real and pseudo).
 enum RFBEncoding {
@@ -178,7 +179,52 @@ final class Framebuffer {
         let id = ObjectIdentifier(reader)
         readers.remove(id)
         dirtyByReader[id] = nil
+        videoSerialByReader[id] = nil
         lock.unlock()
+    }
+
+    // MARK: Video frames (Sunshine)
+
+    /// The latest decoded video frame (BGRA). When set, readers show it instead of `pixels`.
+    private var videoFrame: CVPixelBuffer?
+    private var videoSerial = 0
+    private var videoSerialByReader: [ObjectIdentifier: Int] = [:]
+
+    func present(videoFrame frame: CVPixelBuffer) {
+        let w = CVPixelBufferGetWidth(frame)
+        let h = CVPixelBufferGetHeight(frame)
+        lock.lock()
+        if w != width || h != height {
+            // Keep `pixels` the right size for anything that still reads it.
+            pixels.deallocate()
+            pixels = .allocate(capacity: max(1, w * h))
+            pixels.initialize(repeating: 0xFF00_0000, count: max(1, w * h))
+            width = w
+            height = h
+            generation += 1
+        }
+        videoFrame = frame
+        videoSerial += 1
+        lock.unlock()
+    }
+
+    /// Reader side for video: the latest frame and whether this reader has seen it already.
+    func consumeVideo(for reader: AnyObject) -> (frame: CVPixelBuffer, generation: Int, isNew: Bool)? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let videoFrame else { return nil }
+        let id = ObjectIdentifier(reader)
+        readers.insert(id)
+        let isNew = videoSerialByReader[id] != videoSerial
+        videoSerialByReader[id] = videoSerial
+        return (videoFrame, generation, isNew)
+    }
+
+    /// The latest video frame, if this framebuffer shows video.
+    var currentVideoFrame: CVPixelBuffer? {
+        lock.lock()
+        defer { lock.unlock() }
+        return videoFrame
     }
 
     // MARK: Writers (call inside withLockedPixels)

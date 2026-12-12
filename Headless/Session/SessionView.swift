@@ -258,6 +258,12 @@ struct SessionView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .transition(.opacity.combined(with: .scale(scale: 0.96)))
 
+        case .pairing(let pin):
+            PairingPINView(pin: pin, computerName: model.host.displayName, onCancel: close)
+                .padding(.horizontal, 20)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .transition(.opacity.combined(with: .scale(scale: 0.96)))
+
         case .paused:
             ProgressView().tint(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
 
@@ -665,5 +671,60 @@ struct TVHelpView: View {
                 Text(detail).font(.subheadline).foregroundStyle(.secondary)
             }
         }
+    }
+}
+
+// MARK: - Sunshine pairing
+
+/// Shows the PIN to type into Sunshine on the PC. Pairing finishes by itself once it's entered.
+private struct PairingPINView: View {
+    let pin: String
+    let computerName: String
+    let onCancel: () -> Void
+
+    var body: some View {
+        VStack(spacing: 18) {
+            Image(systemName: "lock.shield.fill")
+                .font(.system(size: 28, weight: .semibold))
+                .foregroundStyle(Palette.ember)
+                .frame(width: 60, height: 60)
+                .background(Palette.ember.opacity(0.15), in: Circle())
+            VStack(spacing: 6) {
+                Text("Pair with \(computerName)")
+                    .font(.title3.weight(.semibold))
+                    .multilineTextAlignment(.center)
+                Text("On the PC, open Sunshine\u{2019}s web page, choose **PIN**, and enter:")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            HStack(spacing: 10) {
+                ForEach(Array(pin.enumerated()), id: \.offset) { _, digit in
+                    Text(String(digit))
+                        .font(.system(size: 34, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .frame(width: 52, height: 64)
+                        .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("PIN \(pin.map(String.init).joined(separator: " "))")
+            Text("Sunshine\u{2019}s page is at https://localhost:47990 on the PC. Headless connects as soon as the PIN is in.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Waiting for the PIN\u{2026}")
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(.secondary)
+            }
+            Button("Cancel", role: .cancel, action: onCancel)
+                .secondaryButtonStyle()
+                .controlSize(.large)
+        }
+        .padding(28)
+        .frame(maxWidth: 380)
+        .glassPanel(cornerRadius: 32)
     }
 }

@@ -179,10 +179,15 @@ final class PictureInPicture: NSObject {
         guard let fb, playing else { return }
 
         var buffer: CVPixelBuffer?
-        fb.consume(for: self) { pixels, width, height, _, dirty in
-            guard width > 1, height > 1, force || dirty != nil else { return }
-            buffer = render(pixels: pixels, width: width, height: height, region: region,
-                            cursor: cursor, pointer: pointer)
+        if let video = fb.consumeVideo(for: self) {
+            // Sunshine: the decoded frame already has the PC's pointer in it.
+            if force || video.isNew { buffer = video.frame }
+        } else {
+            fb.consume(for: self) { pixels, width, height, _, dirty in
+                guard width > 1, height > 1, force || dirty != nil else { return }
+                buffer = render(pixels: pixels, width: width, height: height, region: region,
+                                cursor: cursor, pointer: pointer)
+            }
         }
         guard let buffer, let sample = makeSampleBuffer(buffer), let renderer = videoRenderer else { return }
         if renderer.status == .failed || renderer.requiresFlushToResumeDecoding {

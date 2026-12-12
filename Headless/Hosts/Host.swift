@@ -13,6 +13,40 @@ enum InputMode: String, Codable, CaseIterable, Identifiable {
     var symbol: String { self == .trackpad ? "cursorarrow.motionlines" : "hand.point.up.left" }
 }
 
+/// How Headless connects to a computer.
+enum ConnectionMethod: String, Codable, CaseIterable, Identifiable {
+    /// A VNC server on the computer (TightVNC, or a Mac's Screen Sharing).
+    case vnc
+    /// Sunshine, the game-streaming server: smooth video and sound, like Moonlight.
+    case sunshine
+
+    var id: String { rawValue }
+    var title: String { self == .vnc ? "VNC" : "Sunshine" }
+}
+
+/// Sunshine stream size.
+enum StreamResolution: String, Codable, CaseIterable, Identifiable {
+    case p720, p1080, p1440, p2160
+
+    var id: String { rawValue }
+    var size: (width: Int, height: Int) {
+        switch self {
+        case .p720: return (1280, 720)
+        case .p1080: return (1920, 1080)
+        case .p1440: return (2560, 1440)
+        case .p2160: return (3840, 2160)
+        }
+    }
+    var title: String {
+        switch self {
+        case .p720: return "720p"
+        case .p1080: return "1080p"
+        case .p1440: return "1440p"
+        case .p2160: return "4K"
+        }
+    }
+}
+
 /// A saved computer.
 struct Host: Identifiable, Codable, Hashable {
     var id: UUID
@@ -37,6 +71,16 @@ struct Host: Identifiable, Codable, Hashable {
     /// gets a color no other computer is using.
     var tileColor: TileColor?
     var tileSymbol: String?
+    /// VNC or Sunshine.
+    var connection: ConnectionMethod = .vnc
+    /// Sunshine's port (47989 unless it was changed in Sunshine).
+    var sunshinePort: Int = 47989
+    var streamResolution: StreamResolution = .p1080
+    var streamFPS: Int = 60
+
+    static let defaultSunshinePort = 47989
+
+    var usesSunshine: Bool { connection == .sunshine }
 
     init(id: UUID = UUID(), name: String = "", address: String = "", port: Int = 5900,
          rememberPassword: Bool = true, quality: StreamQuality = .balanced,
@@ -62,6 +106,7 @@ struct Host: Identifiable, Codable, Hashable {
     enum CodingKeys: String, CodingKey {
         case id, name, address, port, rememberPassword, quality, inputMode, commandSendsControl, lastConnected
         case awayAddress, awayPort, macAddress, username, kind, tileColor, tileSymbol
+        case connection, sunshinePort, streamResolution, streamFPS
     }
 
     init(from decoder: Decoder) throws {
@@ -82,6 +127,10 @@ struct Host: Identifiable, Codable, Hashable {
         kind = (try? c.decodeIfPresent(ComputerKind.self, forKey: .kind)) ?? .pc
         tileColor = try? c.decodeIfPresent(TileColor.self, forKey: .tileColor)
         tileSymbol = try? c.decodeIfPresent(String.self, forKey: .tileSymbol)
+        connection = (try? c.decodeIfPresent(ConnectionMethod.self, forKey: .connection)) ?? .vnc
+        sunshinePort = (try? c.decodeIfPresent(Int.self, forKey: .sunshinePort)) ?? Self.defaultSunshinePort
+        streamResolution = (try? c.decodeIfPresent(StreamResolution.self, forKey: .streamResolution)) ?? .p1080
+        streamFPS = (try? c.decodeIfPresent(Int.self, forKey: .streamFPS)) ?? 60
     }
 
     var tile: TileColor { tileColor ?? .orange }
@@ -97,7 +146,10 @@ struct Host: Identifiable, Codable, Hashable {
     var awayEndpointDescription: String { "\(awayAddress):\(awayPort ?? port)" }
 
     var displayName: String { name.isEmpty ? address : name }
-    var endpointDescription: String { port == 5900 ? address : "\(address):\(port)" }
+    var endpointDescription: String {
+        if usesSunshine { return sunshinePort == Self.defaultSunshinePort ? address : "\(address):\(sunshinePort)" }
+        return port == 5900 ? address : "\(address):\(port)"
+    }
 
     /// Accepts "host", "host:port", "host:N" (VNC display number, N < 100 → 5900 + N)
     /// and "[ipv6]:port".
