@@ -136,10 +136,7 @@ final class SunshineClient: RemoteClient {
                 throw GameStreamError.unreachable(failures.joined(separator: "\n"))
             }
             let (api, plainInfo) = found
-            lock.lock()
-            self.api = api
-            self.link = "\(api.address):\(config.port)"
-            lock.unlock()
+            use(api)
             if let https = Int(plainInfo.values["HttpsPort"] ?? ""), https > 0 { api.httpsPort = https }
             let major = Int(plainInfo.values["appversion"]?.split(separator: ".").first ?? "") ?? 7
 
@@ -177,6 +174,13 @@ final class SunshineClient: RemoteClient {
             if isCancelled { return }
             report(.disconnected(error))
         }
+    }
+
+    private func use(_ api: SunshineAPI) {
+        lock.lock()
+        self.api = api
+        link = "\(api.address):\(config.port)"
+        lock.unlock()
     }
 
     struct LaunchedSession {
