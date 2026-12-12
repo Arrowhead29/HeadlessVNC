@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import GameController
 import Observation
 import SwiftUI
 import UIKit
@@ -15,6 +16,8 @@ final class SessionModel: Identifiable {
         case needsPassword(message: String?)
         /// Sunshine: waiting for this PIN to be typed in on the PC.
         case pairing(pin: String)
+        /// Sunshine: pick an app or game to open (`running` is already open on the PC).
+        case choosingApp(apps: [SunshineApp], running: Int?)
         case failed(String)
         case paused
     }
@@ -66,6 +69,15 @@ final class SessionModel: Identifiable {
 
     @ObservationIgnored private(set) var client: RemoteClient?
     @ObservationIgnored private var lastVideoGeneration = -1
+    /// Sunshine: show the app list on the next connection, whatever the computer's setting.
+    @ObservationIgnored var forceAppPicker = false
+    /// Sunshine: reconnecting after a pause rejoins what's running instead of asking again.
+    @ObservationIgnored private var rejoining = false
+    /// Sunshine: the app on the PC is being closed; the session ends when it's done.
+    @ObservationIgnored private var endingApp = false
+    @ObservationIgnored private var controllerObserver: NSObjectProtocol?
+    /// The session asks its view to close itself.
+    var requestClose = false
     @ObservationIgnored private(set) var files: FileTransferService?
     @ObservationIgnored weak var canvas: SessionCanvasView?
     @ObservationIgnored private var password: String?
@@ -153,6 +165,8 @@ final class SessionModel: Identifiable {
 
     /// The session's view is gone for good.
     func close() {
+        if let controllerObserver { NotificationCenter.default.removeObserver(controllerObserver) }
+        controllerObserver = nil
         disconnect()
         setShowStats(false)
         pictureInPicture.teardown()
@@ -194,7 +208,7 @@ final class SessionModel: Identifiable {
     private func connectSunshine() {
         let size = host.streamResolution.size
         let away = host.awayAddress.trimmingCharacters(in: .whitespaces)
-        let config = SunshineClient.Config(
+        var config = SunshineClient.Config(
             hostID: host.id,
             name: host.displayName,
             address: host.address,
@@ -203,8 +217,16 @@ final class SessionModel: Identifiable {
             width: size.width,
             height: size.height,
             fps: host.streamFPS,
-            bitrateKbps: SunshineClient.automaticBitrate(width: size.width, height: size.height, fps: host.streamFPS)
+            bitrateKbps: host.streamBitrate
+                ?? SunshineClient.automaticBitrate(width: size.width, height: size.height, fps: host.streamFPS)
         )
+        config.codec = host.videoCodec
+        config.opens = forceAppPicker ? .ask : (rejoining ? .desktop : host.sunshineOpens)
+        config.playAudioOnPC = host.playAudioOnPC
+        config.optimizeGameSettings = host.optimizeGameSettings
+        rejoining = false
+        endingApp = false
+        watchControllers()
         let c = SunshineClient(config: config, isMac: host.isMac)
         c.delegate = self
         client = c
@@ -352,6 +374,10 @@ final class SessionModel: Identifiable {
     private func moveMouse(by delta: CGPoint) {
         guard phase == .connected else { return }
         let factor = CGFloat(AppSettings.mouseSpeed)
+        if host.gameMouse, let sunshine = client as? SunshineClient {
+            sunshine.sendMouseDelta(dx: delta.x * factor, dy: delta.y * factor)
+            return
+        }
         movePointer(to: CGPoint(x: pointer.x + delta.x * factor, y: pointer.y + delta.y * factor))
         displayScreen?.ensureVisible(framebufferPoint: pointer)
     }
@@ -439,7 +465,56 @@ final class SessionModel: Identifiable {
     }
 
     func resumeIfPaused() {
-        if phase == .paused { connect() }
+        if phase == .paused {
+            rejoining = true
+            connect()
+        }
+    }
+
+    // MARK: Sunshine apps
+
+    func chooseApp(_ app: SunshineApp) {
+        forceAppPicker = false
+        phase = .connecting("Starting \(app.title)\u{2026}")
+        (client as? SunshineClient)?.chooseApp(app)
+        Haptics.tap()
+    }
+
+    func artwork(for app: SunshineApp) async -> UIImage? {
+        await (client as? SunshineClient)?.artwork(for: app)
+    }
+
+    /// Stop streaming and pick another app or game.
+    func switchApp() {
+        guard host.usesSunshine else { return }
+        forceAppPicker = true
+        disconnect()
+        connect()
+    }
+
+    /// Closes the app or game on the PC, then ends the session.
+    func quitAppOnPC() {
+        guard let sunshine = client as? SunshineClient else { return }
+        endingApp = true
+        phase = .connecting("Closing it on \(host.displayName)\u{2026}")
+        Task { [weak self] in
+            try? await sunshine.quitRunningApp()
+            await MainActor.run { self?.requestClose = true }
+        }
+    }
+
+    /// A controller connected while streaming: tuck the toolbar away so it's all game.
+    private func watchControllers() {
+        guard controllerObserver == nil else { return }
+        controllerObserver = NotificationCenter.default.addObserver(
+            forName: .GCControllerDidConnect, object: nil, queue: .main) { [weak self] _ in
+            guard let self, self.phase == .connected else { return }
+            withAnimation(.snappy) {
+                self.toolbarCollapsed = true
+                self.keyboardVisible = false
+            }
+            Haptics.success()
+        }
     }
 
     func fitToScreen() {
@@ -624,6 +699,10 @@ final class SessionModel: Identifiable {
         let speed = hypot(velocity.x, velocity.y)
         let acceleration = 1 + min(speed / 1400, 1.5)
         let factor = CGFloat(AppSettings.trackpadSpeed) * acceleration / max(trackpadScale, 0.01)
+        if host.gameMouse, let sunshine = client as? SunshineClient {
+            sunshine.sendMouseDelta(dx: delta.x * factor, dy: delta.y * factor)
+            return
+        }
         movePointer(to: CGPoint(x: pointer.x + delta.x * factor, y: pointer.y + delta.y * factor))
         displayScreen?.ensureVisible(framebufferPoint: pointer)
     }
@@ -944,6 +1023,9 @@ extension SessionModel: SunshineClientDelegate {
                 self.wakeDeadline = nil
                 self.phase = .pairing(pin: pin)
                 Haptics.tap()
+            case .choosingApp(let apps, let running):
+                self.wakeDeadline = nil
+                self.phase = .choosingApp(apps: apps, running: running)
             case .connected:
                 self.wakeDeadline = nil
                 self.desktopName = self.host.displayName
@@ -957,7 +1039,7 @@ extension SessionModel: SunshineClientDelegate {
                 self.onConnected?(nil, self.isMac)
                 Haptics.success()
             case .disconnected(let error):
-                guard let error else { return }
+                guard let error, !self.endingApp else { return }
                 if self.handleWakeRetry(after: error) { return }
                 self.phase = .failed(error.localizedDescription)
                 self.keyboardVisible = false

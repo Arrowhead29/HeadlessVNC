@@ -16,6 +16,8 @@ final class SunshineClient: RemoteClient {
         case connecting(String)
         /// Waiting for the user to type this PIN into Sunshine on the PC.
         case pairing(pin: String)
+        /// Waiting for the user to pick an app (`running` is the one already open on the PC).
+        case choosingApp(apps: [SunshineApp], running: Int?)
         case connected(width: Int, height: Int)
         case disconnected(Error?)
     }
@@ -31,6 +33,11 @@ final class SunshineClient: RemoteClient {
         var height: Int
         var fps: Int
         var bitrateKbps: Int
+        var codec: VideoCodecChoice = .auto
+        /// Desktop, or ask which app to open.
+        var opens: SunshineAppChoice = .desktop
+        var playAudioOnPC = false
+        var optimizeGameSettings = false
     }
 
     let config: Config
@@ -41,6 +48,11 @@ final class SunshineClient: RemoteClient {
 
     fileprivate private(set) var video: StreamVideoDecoder!
     fileprivate let audio = StreamAudioPlayer()
+    fileprivate let controllers = StreamControllers()
+    private var appChoice: CheckedContinuation<SunshineApp?, Never>?
+    private var appChoiceCancelled = false
+    private var art: [Int: UIImage] = [:]
+    private var mouseRemainder = CGPoint.zero
     private let refreshRate: Int
     private let deviceName: String
 
@@ -65,6 +77,10 @@ final class SunshineClient: RemoteClient {
             guard let self else { return }
             self.delegate?.sunshineClientDidUpdateFrame(self)
         }
+        controllers.isLive = { [weak self] in
+            guard let self else { return false }
+            return StreamEngine.shared.isStreaming(self)
+        }
     }
 
     var isCancelled: Bool {
@@ -73,7 +89,9 @@ final class SunshineClient: RemoteClient {
         return cancelled
     }
 
+    /// Call on the main thread.
     func start() {
+        controllers.start()
         task = Task.detached(priority: .userInitiated) { [weak self] in
             await self?.run()
         }
@@ -88,9 +106,77 @@ final class SunshineClient: RemoteClient {
         let a = api
         lock.unlock()
         releaseInput()
+        chooseApp(nil)
+        controllers.stop()
         t?.cancel()
         a?.invalidate()
         StreamEngine.shared.stop(self)
+    }
+
+    // MARK: Apps
+
+    /// The user's pick from the app list (nil = cancel).
+    func chooseApp(_ app: SunshineApp?) {
+        lock.lock()
+        let waiting = appChoice
+        appChoice = nil
+        if app == nil { appChoiceCancelled = true }
+        lock.unlock()
+        waiting?.resume(returning: app)
+    }
+
+    private func waitForAppChoice() async -> SunshineApp? {
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<SunshineApp?, Never>) in
+                storeChoice(continuation)
+            }
+        } onCancel: { [weak self] in
+            self?.chooseApp(nil)
+        }
+    }
+
+    private func storeChoice(_ continuation: CheckedContinuation<SunshineApp?, Never>) {
+        lock.lock()
+        if appChoiceCancelled || cancelled {
+            lock.unlock()
+            continuation.resume(returning: nil)
+            return
+        }
+        appChoice = continuation
+        lock.unlock()
+    }
+
+    /// An app's box art from Sunshine (cached).
+    func artwork(for app: SunshineApp) async -> UIImage? {
+        let (cached, api) = cachedArt(app.id)
+        if let cached { return cached }
+        guard let api, let data = await api.boxArt(for: app.id), let image = UIImage(data: data) else { return nil }
+        storeArt(image, for: app.id)
+        return image
+    }
+
+    private func cachedArt(_ id: Int) -> (UIImage?, SunshineAPI?) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (art[id], api)
+    }
+
+    private func storeArt(_ image: UIImage, for id: Int) {
+        lock.lock()
+        art[id] = image
+        lock.unlock()
+    }
+
+    private func currentAPI() -> SunshineAPI? {
+        lock.lock()
+        defer { lock.unlock() }
+        return api
+    }
+
+    /// Closes whatever app is running on the PC (which ends the stream).
+    func quitRunningApp() async throws {
+        guard let api = currentAPI() else { return }
+        _ = try await api.request("cancel", secure: true, timeout: 30)
     }
 
     fileprivate func report(_ state: State) {
@@ -201,17 +287,35 @@ final class SunshineClient: RemoteClient {
         let common: [(String, String)] = [
             ("mode", "\(width)x\(height)x\(fps)"),
             ("additionalStates", "1"),
-            ("sops", "0"),
+            ("sops", config.optimizeGameSettings ? "1" : "0"),
             ("rikey", key.hexString),
             ("rikeyid", String(keyID)),
-            ("localAudioPlayMode", "0"),
+            ("localAudioPlayMode", config.playAudioOnPC ? "1" : "0"),
             ("surroundAudioInfo", String(Self.surroundAudioInfo)),
-            ("remoteControllersBitmap", "0"),
-            ("gcmap", "0"),
+            ("remoteControllersBitmap", String(controllers.connectedMask)),
+            ("gcmap", String(controllers.connectedMask)),
             ("gcpersist", "0"),
         ]
 
-        let running = Int(info.values["currentgame"] ?? "0") ?? 0
+        var running = Int(info.values["currentgame"] ?? "0") ?? 0
+        var picked: SunshineApp?
+        if config.opens == .ask {
+            let list = try await api.request("applist", secure: true)
+            guard !list.apps.isEmpty else {
+                throw GameStreamError.launch("Sunshine has no apps set up. Add some on the Applications page of Sunshine\u{2019}s web interface.")
+            }
+            report(.choosingApp(apps: list.apps, running: running == 0 ? nil : running))
+            guard let choice = await waitForAppChoice() else { throw CancellationError() }
+            try Task.checkCancellation()
+            if running != 0, choice.id != running {
+                let current = list.apps.first { $0.id == running }?.title ?? "the open app"
+                report(.connecting("Closing \(current)\u{2026}"))
+                _ = try await api.request("cancel", secure: true, timeout: 30)
+                running = 0
+            }
+            picked = choice
+        }
+
         let answer: GameStreamXML
         if running != 0 {
             report(.connecting("Rejoining\u{2026}"))
@@ -220,10 +324,16 @@ final class SunshineClient: RemoteClient {
                 throw GameStreamError.launch("Sunshine couldn\u{2019}t rejoin what\u{2019}s running on the PC.")
             }
         } else {
-            let list = try await api.request("applist", secure: true)
-            guard let app = list.apps.first(where: { $0.title.caseInsensitiveCompare("Desktop") == .orderedSame })
-                    ?? list.apps.first else {
-                throw GameStreamError.launch("Sunshine has no apps to start. Add \u{201C}Desktop\u{201D} on the Applications page of Sunshine\u{2019}s web interface.")
+            let app: SunshineApp
+            if let picked {
+                app = picked
+            } else {
+                let list = try await api.request("applist", secure: true)
+                guard let desktop = list.apps.first(where: { $0.title.caseInsensitiveCompare("Desktop") == .orderedSame })
+                        ?? list.apps.first else {
+                    throw GameStreamError.launch("Sunshine has no apps to start. Add \u{201C}Desktop\u{201D} on the Applications page of Sunshine\u{2019}s web interface.")
+                }
+                app = desktop
             }
             report(.connecting("Starting \(app.title)\u{2026}"))
             answer = try await api.request("launch", [("appid", String(app.id))] + common, secure: true,
@@ -242,7 +352,10 @@ final class SunshineClient: RemoteClient {
         stream.packetSize = 1392
         stream.streamingRemotely = STREAM_CFG_AUTO
         stream.audioConfiguration = Self.stereo
-        stream.supportedVideoFormats = VIDEO_FORMAT_H264 | (StreamVideoDecoder.supportsHEVC ? VIDEO_FORMAT_H265 : 0)
+        let hevc = StreamVideoDecoder.supportsHEVC && config.codec != .h264
+        stream.supportedVideoFormats = config.codec == .hevc && hevc
+            ? VIDEO_FORMAT_H265
+            : VIDEO_FORMAT_H264 | (hevc ? VIDEO_FORMAT_H265 : 0)
         stream.clientRefreshRateX100 = Int32(refreshRate * 100)
         stream.colorSpace = COLORSPACE_REC_709
         stream.colorRange = COLOR_RANGE_LIMITED
@@ -313,7 +426,9 @@ final class SunshineClient: RemoteClient {
         lock.lock()
         lastPointer = nil
         lastButtons = 0
+        mouseRemainder = .zero
         lock.unlock()
+        controllers.streamStarted()
         report(.connected(width: config.width, height: config.height))
     }
 
@@ -378,6 +493,19 @@ final class SunshineClient: RemoteClient {
         if pressed & RFBClient.Button.wheelLeft != 0 { LiSendHScrollEvent(-1) }
         if pressed & RFBClient.Button.wheelRight != 0 { LiSendHScrollEvent(1) }
         lastButtons = buttons
+    }
+
+    /// Raw mouse movement, for games that capture the mouse.
+    func sendMouseDelta(dx: CGFloat, dy: CGFloat) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard streaming else { return }
+        let x = dx + mouseRemainder.x, y = dy + mouseRemainder.y
+        let ix = Int16(clamping: Int(x.rounded(.towardZero)))
+        let iy = Int16(clamping: Int(y.rounded(.towardZero)))
+        mouseRemainder = CGPoint(x: x - CGFloat(ix), y: y - CGFloat(iy))
+        guard ix != 0 || iy != 0 else { return }
+        LiSendMouseMoveEvent(ix, iy)
     }
 
     func sendKey(_ keysym: UInt32, down: Bool) {
@@ -544,6 +672,9 @@ final class StreamEngine {
                 listener.stageFailed = { stage, code in streamClient?.stageFailed(stage, code: code) }
                 listener.connectionStarted = { streamClient?.connectionStarted() }
                 listener.connectionTerminated = { code in streamClient?.connectionTerminated(code) }
+                listener.rumble = { number, low, high in
+                    streamClient?.controllers.rumble(controller: number, low: low, high: high)
+                }
 
                 var decoder = DECODER_RENDERER_CALLBACKS()
                 LiInitializeVideoCallbacks(&decoder)

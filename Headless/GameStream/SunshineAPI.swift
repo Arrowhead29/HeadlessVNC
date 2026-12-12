@@ -39,18 +39,19 @@ enum GameStreamError: LocalizedError {
     }
 }
 
+/// An app or game set up in Sunshine (Desktop, Steam Big Picture, …).
+struct SunshineApp: Identifiable, Hashable {
+    let id: Int
+    let title: String
+}
+
 /// A Sunshine answer: `<root status_code="200"> <name>value</name> … </root>`.
 struct GameStreamXML {
-    struct App {
-        var id: Int
-        var title: String
-    }
-
     var statusCode = 0
     var statusMessage = ""
     /// First value of each element name.
     var values: [String: String] = [:]
-    var apps: [App] = []
+    var apps: [SunshineApp] = []
 
     static func parse(_ data: Data) -> GameStreamXML? {
         let reader = Reader()
@@ -87,7 +88,7 @@ struct GameStreamXML {
             text = ""
             if name == "App" {
                 if let a = app, let id = Int(a["ID"] ?? "") {
-                    result.apps.append(App(id: id, title: a["AppTitle"] ?? "App \(id)"))
+                    result.apps.append(SunshineApp(id: id, title: a["AppTitle"] ?? "App \(id)"))
                 }
                 app = nil
             } else if app != nil {
@@ -147,6 +148,22 @@ final class SunshineAPI: NSObject, URLSessionTaskDelegate {
 
     func request(_ path: String, _ params: [(String, String)] = [], secure: Bool,
                  timeout: TimeInterval = 8, extraQuery: String = "") async throws -> GameStreamXML {
+        let data = try await raw(path, params, secure: secure, timeout: timeout, extraQuery: extraQuery)
+        guard let xml = GameStreamXML.parse(data) else { throw GameStreamError.badResponse }
+        guard xml.statusCode == 200 else { throw GameStreamError.server(xml.statusCode, xml.statusMessage) }
+        return xml
+    }
+
+    /// An app's box art (PNG), if Sunshine has one.
+    func boxArt(for appID: Int) async -> Data? {
+        let params = [("appid", String(appID)), ("AssetRole", "1"), ("AssetType", "2"), ("AssetIdx", "0")]
+        guard let data = try? await raw("appasset", params, secure: true, timeout: 10),
+              data.count > 8, data.prefix(4) != Data("<?xm".utf8) else { return nil }
+        return data
+    }
+
+    func raw(_ path: String, _ params: [(String, String)] = [], secure: Bool,
+             timeout: TimeInterval = 8, extraQuery: String = "") async throws -> Data {
         var allowed = CharacterSet.alphanumerics
         allowed.insert(charactersIn: "-._~")
         var query = "uniqueid=\(Self.uniqueID)&uuid=\(UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased())"
@@ -160,16 +177,13 @@ final class SunshineAPI: NSObject, URLSessionTaskDelegate {
             throw GameStreamError.unreachable("That address doesn\u{2019}t look right.")
         }
         let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
-        let data: Data
         do {
-            (data, _) = try await session.data(for: request)
+            let (data, _) = try await session.data(for: request)
+            return data
         } catch let error as URLError {
             if error.code == .cancelled, Task.isCancelled { throw CancellationError() }
             throw error
         }
-        guard let xml = GameStreamXML.parse(data) else { throw GameStreamError.badResponse }
-        guard xml.statusCode == 200 else { throw GameStreamError.server(xml.statusCode, xml.statusMessage) }
-        return xml
     }
 
     // MARK: TLS

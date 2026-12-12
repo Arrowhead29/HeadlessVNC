@@ -27,6 +27,12 @@ struct HostEditorView: View {
         _paired = State(initialValue: SunshinePairings.isPaired(host.id))
     }
 
+    private var automaticBitrateText: String {
+        let size = host.streamResolution.size
+        let kbps = SunshineClient.automaticBitrate(width: size.width, height: size.height, fps: host.streamFPS)
+        return "\(Int((Double(kbps) / 1000).rounded())) Mbps"
+    }
+
     private var canSave: Bool {
         !addressText.trimmingCharacters(in: .whitespaces).isEmpty
     }
@@ -180,6 +186,17 @@ struct HostEditorView: View {
                             Text("60 fps").tag(60)
                             Text("120 fps").tag(120)
                         }
+                        Picker("Bitrate", selection: $host.streamBitrate) {
+                            Text("Automatic (\(automaticBitrateText))").tag(Int?.none)
+                            ForEach([5, 10, 15, 20, 30, 40, 50, 80, 100, 150], id: \.self) { mbps in
+                                Text("\(mbps) Mbps").tag(Int?.some(mbps * 1000))
+                            }
+                        }
+                        Picker("Video", selection: $host.videoCodec) {
+                            ForEach(VideoCodecChoice.allCases) { codec in
+                                Text(codec.title).tag(codec)
+                            }
+                        }
                     } else {
                         Picker("Quality", selection: $host.quality) {
                             ForEach(StreamQuality.allCases) { q in
@@ -196,7 +213,7 @@ struct HostEditorView: View {
                         Toggle("⌘ on hardware keyboards sends Ctrl", isOn: $host.commandSendsControl)
                     }
                 } header: {
-                    Text("Display & Input")
+                    Text(host.usesSunshine ? "Stream & Input" : "Display & Input")
                 } footer: {
                     if host.usesSunshine {
                         Text("1080p at 60 fps suits most screens and TVs. Higher settings need a strong Wi-Fi connection.")
@@ -204,6 +221,26 @@ struct HostEditorView: View {
                         Text(host.isMac
                              ? "Use Balanced or Low bandwidth when connecting away from home."
                              : "Use Balanced or Low bandwidth when connecting away from home. With ⌘ → Ctrl on, ⌘C / ⌘V work like Ctrl+C / Ctrl+V on Windows.")
+                    }
+                }
+
+                if host.usesSunshine {
+                    Section {
+                        Picker("Open", selection: $host.sunshineOpens) {
+                            ForEach(SunshineAppChoice.allCases) { choice in
+                                Text(choice.title).tag(choice)
+                            }
+                        }
+                        Picker("Mouse", selection: $host.gameMouse) {
+                            Text("Desktop").tag(false)
+                            Text("Games").tag(true)
+                        }
+                        Toggle("Play Sound on the PC Too", isOn: $host.playAudioOnPC)
+                        Toggle("Optimize Game Settings", isOn: $host.optimizeGameSettings)
+                    } header: {
+                        Text("Sunshine")
+                    } footer: {
+                        Text("**Open** picks what starts when you connect: the PC\u{2019}s desktop, or a list of the apps and games set up in Sunshine. **Games** mouse mode sends raw movement for games that take over the mouse, like shooters. Controllers, like a Razer Kishi, work automatically.")
                     }
                 }
             }

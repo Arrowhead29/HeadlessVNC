@@ -96,6 +96,9 @@ struct SessionView: View {
                 .frame(width: 0, height: 0)
                 .allowsHitTesting(false)
         }
+        .onChange(of: model.requestClose) { _, shouldClose in
+            if shouldClose { close() }
+        }
         .onChange(of: model.asksForUsername) { _, asks in
             if asks, usernameInput.isEmpty { usernameInput = model.username }
         }
@@ -258,6 +261,13 @@ struct SessionView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .transition(.opacity.combined(with: .scale(scale: 0.96)))
 
+        case .choosingApp(let apps, let running):
+            AppPickerView(model: model, apps: apps, running: running, onCancel: close)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 24)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .transition(.opacity.combined(with: .scale(scale: 0.96)))
+
         case .pairing(let pin):
             PairingPINView(pin: pin, computerName: model.host.displayName, onCancel: close)
                 .padding(.horizontal, 20)
@@ -354,8 +364,10 @@ struct SessionToolbar: View {
                     .accessibilityLabel("Laptop mode")
                 }
                 zoomMenu
-                barButton("folder", label: "Files") {
-                    model.showFiles = true
+                if !model.host.usesSunshine {
+                    barButton("folder", label: "Files") {
+                        model.showFiles = true
+                    }
                 }
                 specialKeysMenu
                 moreMenu
@@ -471,12 +483,24 @@ struct SessionToolbar: View {
                     Label("Connection Stats", systemImage: "gauge.with.dots.needle.33percent")
                 }
             }
-            Section("Clipboard") {
-                Button("Send iPhone Clipboard to PC", systemImage: "arrow.up.doc.on.clipboard") {
-                    model.sendClipboardToRemote()
+            if model.host.usesSunshine {
+                Section("Sunshine") {
+                    Button("Open Another App\u{2026}", systemImage: "square.grid.2x2") { model.switchApp() }
+                    Button("Close App on PC", systemImage: "xmark.app", role: .destructive) { model.quitAppOnPC() }
                 }
-                Button("Type Clipboard as Keystrokes", systemImage: "keyboard.badge.ellipsis") {
-                    model.typeClipboard()
+                Section("Clipboard") {
+                    Button("Type iPhone Clipboard on PC", systemImage: "keyboard.badge.ellipsis") {
+                        model.typeClipboard()
+                    }
+                }
+            } else {
+                Section("Clipboard") {
+                    Button("Send iPhone Clipboard to PC", systemImage: "arrow.up.doc.on.clipboard") {
+                        model.sendClipboardToRemote()
+                    }
+                    Button("Type Clipboard as Keystrokes", systemImage: "keyboard.badge.ellipsis") {
+                        model.typeClipboard()
+                    }
                 }
             }
         } label: {
@@ -726,5 +750,131 @@ private struct PairingPINView: View {
         .padding(28)
         .frame(maxWidth: 380)
         .glassPanel(cornerRadius: 32)
+    }
+}
+
+// MARK: - Sunshine app picker
+
+/// The apps and games set up in Sunshine, with their box art.
+private struct AppPickerView: View {
+    let model: SessionModel
+    let apps: [SunshineApp]
+    let running: Int?
+    let onCancel: () -> Void
+    @State private var pendingSwitch: SunshineApp?
+
+    private var runningTitle: String? {
+        running.flatMap { id in apps.first { $0.id == id }?.title }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Open on \(model.host.displayName)")
+                        .font(.title3.weight(.semibold))
+                    Text(runningTitle.map { "\($0) is open now." } ?? "Apps and games set up in Sunshine.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 12)
+                Button("Cancel", role: .cancel, action: onCancel)
+                    .secondaryButtonStyle()
+            }
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 112, maximum: 160), spacing: 14)], spacing: 18) {
+                    ForEach(apps) { app in
+                        Button {
+                            pick(app)
+                        } label: {
+                            AppTile(model: model, app: app, isOpen: app.id == running)
+                        }
+                        .buttonStyle(PressableCardStyle())
+                        .hoverEffect(.lift)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+            .scrollIndicators(.hidden)
+        }
+        .padding(22)
+        .frame(maxWidth: 760, maxHeight: 680)
+        .glassPanel(cornerRadius: 32)
+        .confirmationDialog(switchTitle, isPresented: Binding(get: { pendingSwitch != nil },
+                                                               set: { if !$0 { pendingSwitch = nil } }),
+                            titleVisibility: .visible) {
+            if let app = pendingSwitch {
+                Button("Close and Open \(app.title)", role: .destructive) { model.chooseApp(app) }
+            }
+            Button("Cancel", role: .cancel) { pendingSwitch = nil }
+        } message: {
+            Text("Anything unsaved in it will be lost.")
+        }
+    }
+
+    private var switchTitle: String {
+        "Close \(runningTitle ?? "the open app") first?"
+    }
+
+    private func pick(_ app: SunshineApp) {
+        if let running, running != app.id {
+            pendingSwitch = app
+        } else {
+            model.chooseApp(app)
+        }
+    }
+}
+
+private struct AppTile: View {
+    let model: SessionModel
+    let app: SunshineApp
+    let isOpen: Bool
+    @State private var image: UIImage?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Color.white.opacity(0.07)
+                .aspectRatio(3.0 / 4.0, contentMode: .fit)
+                .overlay {
+                    if let image {
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFill()
+                    } else {
+                        Image(systemName: symbol)
+                            .font(.system(size: 30, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(alignment: .topTrailing) {
+                    if isOpen {
+                        Text("Open")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Palette.ember, in: Capsule())
+                            .padding(6)
+                    }
+                }
+            Text(app.title)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.primary)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+        }
+        .task(id: app.id) {
+            image = await model.artwork(for: app)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(isOpen ? "\(app.title), open now" : app.title)
+    }
+
+    private var symbol: String {
+        let title = app.title.lowercased()
+        if title.contains("desktop") { return "desktopcomputer" }
+        if title.contains("steam") || title.contains("big picture") { return "gamecontroller" }
+        return "app.dashed"
     }
 }

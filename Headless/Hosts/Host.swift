@@ -47,6 +47,29 @@ enum StreamResolution: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+/// What Sunshine opens when you connect.
+enum SunshineAppChoice: String, Codable, CaseIterable, Identifiable {
+    case desktop
+    case ask
+
+    var id: String { rawValue }
+    var title: String { self == .desktop ? "Desktop" : "Choose Each Time" }
+}
+
+/// Which video codec to ask Sunshine for.
+enum VideoCodecChoice: String, Codable, CaseIterable, Identifiable {
+    case auto, h264, hevc
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .auto: return "Automatic"
+        case .h264: return "H.264"
+        case .hevc: return "HEVC (H.265)"
+        }
+    }
+}
+
 /// A saved computer.
 struct Host: Identifiable, Codable, Hashable {
     var id: UUID
@@ -77,6 +100,16 @@ struct Host: Identifiable, Codable, Hashable {
     var sunshinePort: Int = 47989
     var streamResolution: StreamResolution = .p1080
     var streamFPS: Int = 60
+    /// Sunshine bitrate in kbps; nil picks one for the resolution and frame rate.
+    var streamBitrate: Int?
+    var videoCodec: VideoCodecChoice = .auto
+    var sunshineOpens: SunshineAppChoice = .desktop
+    /// Mouse and trackpad send raw movement (for games that capture the mouse).
+    var gameMouse = false
+    /// Keep the PC's own speakers playing too.
+    var playAudioOnPC = false
+    /// Let Sunshine change game settings to match the stream.
+    var optimizeGameSettings = false
 
     static let defaultSunshinePort = 47989
 
@@ -107,6 +140,7 @@ struct Host: Identifiable, Codable, Hashable {
         case id, name, address, port, rememberPassword, quality, inputMode, commandSendsControl, lastConnected
         case awayAddress, awayPort, macAddress, username, kind, tileColor, tileSymbol
         case connection, sunshinePort, streamResolution, streamFPS
+        case streamBitrate, videoCodec, sunshineOpens, gameMouse, playAudioOnPC, optimizeGameSettings
     }
 
     init(from decoder: Decoder) throws {
@@ -131,6 +165,12 @@ struct Host: Identifiable, Codable, Hashable {
         sunshinePort = (try? c.decodeIfPresent(Int.self, forKey: .sunshinePort)) ?? Self.defaultSunshinePort
         streamResolution = (try? c.decodeIfPresent(StreamResolution.self, forKey: .streamResolution)) ?? .p1080
         streamFPS = (try? c.decodeIfPresent(Int.self, forKey: .streamFPS)) ?? 60
+        streamBitrate = try? c.decodeIfPresent(Int.self, forKey: .streamBitrate)
+        videoCodec = (try? c.decodeIfPresent(VideoCodecChoice.self, forKey: .videoCodec)) ?? .auto
+        sunshineOpens = (try? c.decodeIfPresent(SunshineAppChoice.self, forKey: .sunshineOpens)) ?? .desktop
+        gameMouse = (try? c.decodeIfPresent(Bool.self, forKey: .gameMouse)) ?? false
+        playAudioOnPC = (try? c.decodeIfPresent(Bool.self, forKey: .playAudioOnPC)) ?? false
+        optimizeGameSettings = (try? c.decodeIfPresent(Bool.self, forKey: .optimizeGameSettings)) ?? false
     }
 
     var tile: TileColor { tileColor ?? .orange }

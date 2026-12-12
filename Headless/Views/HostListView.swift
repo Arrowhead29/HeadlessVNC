@@ -165,13 +165,15 @@ struct HostListView: View {
         }
     }
 
-    private func connect(_ host: Host) {
+    private func connect(_ host: Host, chooseApp: Bool = false) {
         let store = self.store
-        session = SessionModel(
+        let model = SessionModel(
             host: host,
             persist: true,
             onConnected: { username, isMac in store.markConnected(host.id, username: username, isMac: isMac) }
         )
+        model.forceAppPicker = chooseApp
+        session = model
     }
 
     private var grid: some View {
@@ -189,6 +191,9 @@ struct HostListView: View {
                     .hoverEffect(.lift)
                     .contextMenu {
                         Button("Connect", systemImage: "play.fill") { connect(host) }
+                        if host.usesSunshine {
+                            Button("Open App\u{2026}", systemImage: "square.grid.2x2") { connect(host, chooseApp: true) }
+                        }
                         if host.canWake {
                             Button("Wake", systemImage: "power") { wake(host) }
                         }
