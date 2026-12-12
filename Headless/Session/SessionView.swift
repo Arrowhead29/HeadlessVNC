@@ -465,6 +465,16 @@ struct SessionToolbar: View {
                 Label("Input Mode", systemImage: model.inputMode.symbol)
             }
             .pickerStyle(.menu)
+            if model.host.usesSunshine {
+                Picker(selection: sunshineDisplaySelection) {
+                    ForEach(0..<4, id: \.self) { index in
+                        Text("Display \(index + 1)").tag(index)
+                    }
+                } label: {
+                    Label("Display", systemImage: "display.2")
+                }
+                .pickerStyle(.menu)
+            }
             if model.screens.count > 1 {
                 Picker(selection: displaySelection) {
                     Text("All Displays").tag(-1)
@@ -511,6 +521,13 @@ struct SessionToolbar: View {
             icon("ellipsis")
         }
         .accessibilityLabel("More")
+    }
+
+    private var sunshineDisplaySelection: Binding<Int> {
+        Binding(
+            get: { model.sunshineDisplay ?? -1 },
+            set: { model.switchSunshineDisplay($0) }
+        )
     }
 
     private var displaySelection: Binding<Int> {

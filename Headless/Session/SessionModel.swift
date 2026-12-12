@@ -81,6 +81,8 @@ final class SessionModel: Identifiable {
     private(set) var controllerName: String?
     /// The user asked for the trackpad and keyboard back while a controller is connected.
     var showDeckWithController = false
+    /// Sunshine: the PC display picked this session (nil = whichever Sunshine starts on).
+    private(set) var sunshineDisplay: Int?
     /// The session asks its view to close itself.
     var requestClose = false
     @ObservationIgnored private(set) var files: FileTransferService?
@@ -233,6 +235,7 @@ final class SessionModel: Identifiable {
         config.playAudioOnPC = host.playAudioOnPC
         config.optimizeGameSettings = host.optimizeGameSettings
         config.hdr = host.hdr
+        sunshineDisplay = nil
         rejoining = false
         endingApp = false
         watchControllers()
@@ -494,6 +497,14 @@ final class SessionModel: Identifiable {
 
     func artwork(for app: SunshineApp) async -> UIImage? {
         await (client as? SunshineClient)?.artwork(for: app)
+    }
+
+    /// Stream another of the PC's displays.
+    func switchSunshineDisplay(_ index: Int) {
+        guard let sunshine = client as? SunshineClient, phase == .connected else { return }
+        sunshine.switchDisplay(index)
+        sunshineDisplay = index
+        Haptics.tap()
     }
 
     /// Stop streaming and pick another app or game.

@@ -561,6 +561,30 @@ final class SunshineClient: RemoteClient {
         lastButtons = buttons
     }
 
+    /// Streams another of the PC's displays (0 = the first), using Sunshine's own shortcut,
+    /// Ctrl+Alt+Shift+F1…F12. Sunshine catches it; the PC never sees the F key.
+    func switchDisplay(_ index: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard streaming, (0..<12).contains(index) else { return }
+        let ctrl = SunshineKeyMapper.modifierControl
+        let alt = SunshineKeyMapper.modifierAlt
+        let all = ctrl | alt | SunshineKeyMapper.modifierShift
+        func key(_ vk: UInt8, _ down: Bool, _ modifiers: UInt8) {
+            LiSendKeyboardEvent(Int16(bitPattern: 0x8000 | UInt16(vk)), CChar(down ? KEY_ACTION_DOWN : KEY_ACTION_UP),
+                                CChar(bitPattern: modifiers))
+        }
+        let f = UInt8(0x70 + index)
+        key(0xA2, true, ctrl)
+        key(0xA4, true, ctrl | alt)
+        key(0xA0, true, all)
+        key(f, true, all)
+        key(f, false, all)
+        key(0xA0, false, ctrl | alt)
+        key(0xA4, false, ctrl)
+        key(0xA2, false, 0)
+    }
+
     /// Raw mouse movement, for games that capture the mouse.
     func sendMouseDelta(dx: CGFloat, dy: CGFloat) {
         lock.lock()
