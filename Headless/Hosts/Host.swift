@@ -112,6 +112,9 @@ struct Host: Identifiable, Codable, Hashable {
     var optimizeGameSettings = false
     /// Stream in HDR when the PC and this screen support it.
     var hdr = false
+    /// Sunshine: the home's internet address, found automatically while connected at home
+    /// (like Moonlight does), tried away from home when no away address is typed in.
+    var sunshineExternalAddress: String?
 
     static let defaultSunshinePort = 47989
 
@@ -143,6 +146,7 @@ struct Host: Identifiable, Codable, Hashable {
         case awayAddress, awayPort, macAddress, username, kind, tileColor, tileSymbol
         case connection, sunshinePort, streamResolution, streamFPS
         case streamBitrate, videoCodec, sunshineOpens, gameMouse, playAudioOnPC, optimizeGameSettings, hdr
+        case sunshineExternalAddress
     }
 
     init(from decoder: Decoder) throws {
@@ -174,6 +178,7 @@ struct Host: Identifiable, Codable, Hashable {
         playAudioOnPC = (try? c.decodeIfPresent(Bool.self, forKey: .playAudioOnPC)) ?? false
         optimizeGameSettings = (try? c.decodeIfPresent(Bool.self, forKey: .optimizeGameSettings)) ?? false
         hdr = (try? c.decodeIfPresent(Bool.self, forKey: .hdr)) ?? false
+        sunshineExternalAddress = try? c.decodeIfPresent(String.self, forKey: .sunshineExternalAddress)
     }
 
     var tile: TileColor { tileColor ?? .orange }
@@ -330,6 +335,13 @@ final class HostStore {
 
     /// After a successful connection: remember when, the Mac user name that worked, and whether
     /// it's a Mac.
+    /// Sunshine: remember the home's internet address that was just looked up.
+    func setExternalAddress(_ id: UUID, _ address: String) {
+        guard let i = hosts.firstIndex(where: { $0.id == id }), hosts[i].sunshineExternalAddress != address else { return }
+        hosts[i].sunshineExternalAddress = address
+        save()
+    }
+
     func markConnected(_ id: UUID, username: String? = nil, isMac: Bool? = nil) {
         guard let i = hosts.firstIndex(where: { $0.id == id }) else { return }
         hosts[i].lastConnected = Date()

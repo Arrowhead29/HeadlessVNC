@@ -6,6 +6,8 @@ import UIKit
 protocol SunshineClientDelegate: AnyObject {
     /// Called on any thread.
     func sunshineClient(_ client: SunshineClient, didChangeState state: SunshineClient.State)
+    /// The home's internet address, looked up while connected at home (any thread).
+    func sunshineClient(_ client: SunshineClient, didFindExternalAddress address: String)
     /// A new video frame is in the framebuffer (any thread).
     func sunshineClientDidUpdateFrame(_ client: SunshineClient)
 }
@@ -28,6 +30,8 @@ final class SunshineClient: RemoteClient {
         var name: String
         var address: String
         var awayAddress: String?
+        /// The home's internet address found automatically on an earlier visit home.
+        var externalAddress: String?
         /// Sunshine's HTTP port (47989 unless changed in Sunshine).
         var port: Int
         var width: Int
@@ -219,8 +223,11 @@ final class SunshineClient: RemoteClient {
             try Task.checkCancellation()
 
             // Home address first, then the away address.
+            // Home address first, then the typed away address, then the one found automatically.
             var candidates = [config.address]
-            if let away = config.awayAddress, !away.isEmpty, away != config.address { candidates.append(away) }
+            for extra in [config.awayAddress, config.externalAddress] {
+                if let extra, !extra.isEmpty, !candidates.contains(extra) { candidates.append(extra) }
+            }
             var found: (SunshineAPI, GameStreamXML)?
             var failures: [String] = []
             for address in candidates {
@@ -238,7 +245,11 @@ final class SunshineClient: RemoteClient {
                 }
             }
             guard let found else {
-                throw GameStreamError.unreachable(failures.joined(separator: "\n"))
+                var detail = failures.joined(separator: "\n")
+                if candidates.count == 1 {
+                    detail += "\n\nAway from home? Connect once while you're home and Headless will learn your home's internet address, or type it under Away From Home in this computer's settings."
+                }
+                throw GameStreamError.unreachable(detail)
             }
             let (api, plainInfo) = found
             use(api)
@@ -268,6 +279,9 @@ final class SunshineClient: RemoteClient {
             }
             guard let info else { throw GameStreamError.notPaired }
             try Task.checkCancellation()
+            // At home (the PC answered as itself on its home address): look up the home's internet
+            // address for next time we're away, like Moonlight does.
+            if api.address == config.address, Self.isPrivateIPv4(config.address) { findExternalAddress() }
 
             let session = try await launch(api: api, info: info)
             try Task.checkCancellation()
@@ -410,6 +424,29 @@ final class SunshineClient: RemoteClient {
     /// Stereo: 2 channels, front left + right.
     private static let stereo: Int32 = (0x3 << 16) | (2 << 8) | 0xCA
     private static let surroundAudioInfo = (0x3 << 16) | 2
+
+    private func findExternalAddress() {
+        Task.detached(priority: .utility) { [weak self] in
+            var wan: UInt32 = 0
+            guard LiFindExternalAddressIP4("stun.moonlight-stream.org", 3478, &wan) == 0, wan != 0 else { return }
+            // Network byte order: the first octet is the lowest byte in memory.
+            let b = withUnsafeBytes(of: wan) { Array($0) }
+            let address = "\(b[0]).\(b[1]).\(b[2]).\(b[3])"
+            guard let self, !self.isCancelled, !Self.isPrivateIPv4(address) else { return }
+            self.delegate?.sunshineClient(self, didFindExternalAddress: address)
+        }
+    }
+
+    /// A home-network IPv4 address (10/8, 172.16/12, 192.168/16, 169.254/16).
+    static func isPrivateIPv4(_ address: String) -> Bool {
+        let parts = address.split(separator: ".").compactMap { Int($0) }
+        guard parts.count == 4, parts.allSatisfy({ (0...255).contains($0) }) else { return false }
+        switch (parts[0], parts[1]) {
+        case (10, _), (192, 168), (169, 254): return true
+        case (172, 16...31): return true
+        default: return false
+        }
+    }
 
     private static func meansNotPaired(_ error: Error) -> Bool {
         if case GameStreamError.server(let code, _) = error { return code == 401 || code == 403 }

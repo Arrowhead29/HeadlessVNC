@@ -173,6 +173,7 @@ struct HostListView: View {
             onConnected: { username, isMac in store.markConnected(host.id, username: username, isMac: isMac) }
         )
         model.forceAppPicker = chooseApp
+        model.onExternalAddress = { store.setExternalAddress(host.id, $0) }
         session = model
     }
 

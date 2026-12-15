@@ -106,7 +106,9 @@ struct HostEditorView: View {
                     Text("Away From Home")
                 } footer: {
                     Text(host.usesSunshine
-                         ? "Optional. Another address for this PC that works away from home, like its Tailscale address. Headless tries the home address first."
+                         ? (host.sunshineExternalAddress.map {
+                             "Optional. Headless already found your home\u{2019}s internet address (\($0)) and tries it away from home, using your router\u{2019}s port forwarding. Type an address here only to use another one, like a Tailscale address."
+                         } ?? "Optional. Connect once at home and Headless finds your home\u{2019}s internet address by itself (it needs Sunshine\u{2019}s ports forwarded on your router, as for Moonlight). Or type an address here, like a Tailscale address.")
                          : "Optional. Headless tries the home address first, then this one, like 203.0.113.7:49152.")
                 }
 

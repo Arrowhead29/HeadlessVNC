@@ -23,7 +23,7 @@ final class SessionModel: Identifiable {
     }
 
     let id = UUID()
-    let host: Host
+    private(set) var host: Host
     var phase: Phase = .connecting("Connecting…")
     var desktopName = ""
     var inputMode: InputMode
@@ -71,6 +71,8 @@ final class SessionModel: Identifiable {
     @ObservationIgnored private var lastVideoGeneration = -1
     /// Sunshine: show the app list on the next connection, whatever the computer's setting.
     @ObservationIgnored var forceAppPicker = false
+    /// Sunshine: saves the home's internet address once it's found.
+    @ObservationIgnored var onExternalAddress: ((String) -> Void)?
     /// Sunshine: reconnecting after a pause rejoins what's running instead of asking again.
     @ObservationIgnored private var rejoining = false
     /// Sunshine: the app on the PC is being closed; the session ends when it's done.
@@ -223,6 +225,7 @@ final class SessionModel: Identifiable {
             name: host.displayName,
             address: host.address,
             awayAddress: away.isEmpty ? nil : away,
+            externalAddress: host.sunshineExternalAddress,
             port: host.sunshinePort,
             width: size.width,
             height: size.height,
@@ -1108,6 +1111,14 @@ extension SessionModel: SunshineClientDelegate {
                 self.phase = .failed(error.localizedDescription)
                 self.keyboardVisible = false
             }
+        }
+    }
+
+    func sunshineClient(_ client: SunshineClient, didFindExternalAddress address: String) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.persist, self.host.sunshineExternalAddress != address else { return }
+            self.host.sunshineExternalAddress = address
+            self.onExternalAddress?(address)
         }
     }
 
