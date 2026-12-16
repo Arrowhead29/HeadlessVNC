@@ -22,8 +22,9 @@ struct SessionView: View {
                 // top half shows what's on the TV and the bottom half is the deck; otherwise a slim
                 // header sits above a full-height deck.
                 let onTV = !model.showsDesktopOnPhone
-                // Playing on the TV with a controller: the whole iPhone is a quiet status panel.
-                let gamepadTV = model.playsWithControllerOnTV
+                // Playing on the TV with a controller: the whole iPhone is a quiet status panel, or
+                // the on-screen controller.
+                let gamepadTV = model.playsWithControllerOnTV || (onTV && model.onScreenGamepad)
                 let tvSplit = onTV && laptopPose && fold != nil && !gamepadTV
                 let topHeight = gamepadTV ? geo.size.height : onTV
                     ? (tvSplit ? split.top : insets.top + 100)
@@ -36,7 +37,13 @@ struct SessionView: View {
                         if !onTV || tvSplit {
                             Color.black.frame(height: split.gap)
                         }
-                        DeckView(model: model, bottomInset: insets.bottom)
+                        Group {
+                            if model.onScreenGamepad && !onTV {
+                                OnScreenGamepadRepresentable(model: model)
+                            } else {
+                                DeckView(model: model, bottomInset: insets.bottom)
+                            }
+                        }
                             .frame(height: max(0, geo.size.height - topHeight - (!onTV || tvSplit ? split.gap : 0)))
                             .transition(.asymmetric(
                                 insertion: .move(edge: .bottom).combined(with: .opacity),
@@ -153,7 +160,7 @@ struct SessionView: View {
         ZStack(alignment: .top) {
             Color.black
             RemoteScreenRepresentable(model: model)
-            if onTV {
+            if onTV && !model.onScreenGamepad {
                 TVStatusPanel(name: model.externalDisplayName, computer: model.host.displayName, roomy: roomy,
                               topInset: topInset,
                               controller: model.playsWithControllerOnTV ? model.controllerName : nil,
@@ -323,6 +330,10 @@ struct RemoteScreenRepresentable: UIViewRepresentable {
     func updateUIView(_ canvas: SessionCanvasView, context: Context) {
         canvas.input.mode = model.inputMode
         canvas.setKeyboardVisible(model.keyboardVisible)
+        // Over the desktop, or the whole iPhone on a TV; folded like a laptop it takes the bottom half instead.
+        let onTV = !model.showsDesktopOnPhone
+        canvas.setGamepad(visible: model.onScreenGamepad && model.phase == .connected && (onTV || !model.laptopMode),
+                          dedicated: onTV)
     }
 }
 
@@ -357,6 +368,15 @@ struct SessionToolbar: View {
                     barButton(model.deckKeyboardHidden ? "keyboard" : "keyboard.chevron.compact.down", label: "Keyboard") {
                         model.toggleDeckKeyboard()
                     }
+                }
+                if model.host.usesSunshine {
+                    Button {
+                        model.setOnScreenGamepad(!model.onScreenGamepad)
+                    } label: {
+                        icon("gamecontroller")
+                            .foregroundStyle(model.onScreenGamepad ? Color.accentColor : Color.primary)
+                    }
+                    .accessibilityLabel("On-screen controller")
                 }
                 if model.showsDesktopOnPhone {
                     Button {

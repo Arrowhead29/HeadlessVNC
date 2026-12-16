@@ -27,7 +27,12 @@ final class SessionModel: Identifiable {
     var phase: Phase = .connecting("Connecting…")
     var desktopName = ""
     var inputMode: InputMode
-    var keyboardVisible = false
+    var keyboardVisible = false {
+        // The keyboard and the on-screen controller take turns.
+        didSet { if keyboardVisible, onScreenGamepad { setOnScreenGamepad(false) } }
+    }
+    /// Sunshine: the on-screen game controller is showing.
+    private(set) var onScreenGamepad = false
     var toolbarCollapsed = false
     /// Desktop on the top half, PC keyboard or trackpad on the bottom half.
     var laptopMode = UserDefaults.standard.bool(forKey: AppSettings.laptopModeKey)
@@ -256,6 +261,7 @@ final class SessionModel: Identifiable {
         if PictureInPicture.isSupported { pictureInPicture.activateAudioSession() }
         lastStatsSample = nil
         c.start()
+        if onScreenGamepad { c.setOnScreenGamepad(true) }
         refreshControllers()
         updatePictureInPictureSource()
     }
@@ -537,6 +543,8 @@ final class SessionModel: Identifiable {
             guard let self else { return }
             self.refreshControllers()
             self.showDeckWithController = false
+            // A real controller takes over from the on-screen one.
+            if self.onScreenGamepad { self.setOnScreenGamepad(false) }
             guard self.phase == .connected else { return }
             withAnimation(.snappy) {
                 self.toolbarCollapsed = true
@@ -833,8 +841,29 @@ final class SessionModel: Identifiable {
 
     /// Show or hide the deck's PC keyboard (laptop mode and TV mode).
     func toggleDeckKeyboard() {
+        if onScreenGamepad {
+            // Back from the controller to the keyboard.
+            setOnScreenGamepad(false)
+            withAnimation(.spring(duration: 0.4, bounce: 0.1)) { deckKeyboardHidden = false }
+            return
+        }
         withAnimation(.spring(duration: 0.4, bounce: 0.1)) { deckKeyboardHidden.toggle() }
         Haptics.tap()
+    }
+
+    /// Sunshine: show or hide the on-screen game controller (it hides the keyboard).
+    func setOnScreenGamepad(_ on: Bool) {
+        guard on != onScreenGamepad, !on || host.usesSunshine else { return }
+        withAnimation(.snappy) {
+            onScreenGamepad = on
+            if on { keyboardVisible = false }
+        }
+        (client as? SunshineClient)?.setOnScreenGamepad(on)
+        Haptics.tap()
+    }
+
+    func sendOnScreenGamepad(_ state: GamepadState) {
+        (client as? SunshineClient)?.sendOnScreenGamepad(state)
     }
 
     /// Text typed or dictated in the send box, typed on the PC in one go.

@@ -524,6 +524,15 @@ final class SunshineClient: RemoteClient {
 
     // MARK: Picture in Picture and stats
 
+    /// Shows or hides the on-screen controller to the PC.
+    func setOnScreenGamepad(_ on: Bool) {
+        controllers.setVirtual(on)
+    }
+
+    func sendOnScreenGamepad(_ state: GamepadState) {
+        controllers.sendVirtual(state)
+    }
+
     /// Sends the compressed video to Picture in Picture too (nil stops).
     func setPictureInPictureTap(_ tap: ((CMSampleBuffer) -> Void)?) {
         video.setTap(tap)

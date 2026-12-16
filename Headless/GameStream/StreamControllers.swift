@@ -2,6 +2,14 @@ import CoreHaptics
 import Foundation
 import GameController
 
+/// One controller's buttons (the library's *_FLAG bits), triggers (0–255) and sticks.
+struct GamepadState: Equatable {
+    var buttons: Int32 = 0
+    var leftTrigger: UInt8 = 0
+    var rightTrigger: UInt8 = 0
+    var lx: Int16 = 0, ly: Int16 = 0, rx: Int16 = 0, ry: Int16 = 0
+}
+
 /// Game controllers (Razer Kishi, Xbox, PlayStation, …) sent to Sunshine as virtual gamepads,
 /// so the PC sees a real controller. Plugged in or connected mid-stream, up to 16 at once.
 final class StreamControllers {
@@ -19,7 +27,7 @@ final class StreamControllers {
         let number: UInt8
         let controller: GCController
         var rumble: Rumble?
-        var lastSent: State?
+        var lastSent: GamepadState?
 
         init(number: UInt8, controller: GCController) {
             self.number = number
@@ -27,12 +35,9 @@ final class StreamControllers {
         }
     }
 
-    private struct State: Equatable {
-        var buttons: Int32 = 0
-        var leftTrigger: UInt8 = 0
-        var rightTrigger: UInt8 = 0
-        var lx: Int16 = 0, ly: Int16 = 0, rx: Int16 = 0, ry: Int16 = 0
-    }
+    /// The on-screen controller's slot, while it's shown.
+    private var virtualNumber: UInt8?
+    private var virtualLast = GamepadState()
 
     /// Bits for the controllers connected now (for the launch request).
     var connectedMask: UInt16 {
@@ -66,6 +71,7 @@ final class StreamControllers {
         queue.async { [self] in
             for slot in slots.values { slot.rumble?.stop() }
             slots.removeAll()
+            virtualNumber = nil
             mask = 0
             publish()
         }
@@ -124,7 +130,54 @@ final class StreamControllers {
                 announce(slot)
                 if let pad = slot.controller.extendedGamepad { send(slot, pad) }
             }
+            if let number = virtualNumber {
+                announceVirtual(number)
+                sendVirtualNow(virtualLast, force: true)
+            }
         }
+    }
+
+    // MARK: On-screen controller
+
+    /// Shows or hides the on-screen controller to the PC: it gets a slot of its own, like a
+    /// controller being plugged in or out.
+    func setVirtual(_ on: Bool) {
+        queue.async { [self] in
+            if on {
+                guard virtualNumber == nil,
+                      let number = (0..<16).first(where: { mask & (1 << $0) == 0 }) else { return }
+                virtualNumber = UInt8(number)
+                virtualLast = GamepadState()
+                mask |= 1 << number
+                publish()
+                if isLive() { announceVirtual(UInt8(number)) }
+            } else {
+                guard let number = virtualNumber else { return }
+                virtualNumber = nil
+                mask &= ~(1 << UInt16(number))
+                publish()
+                if isLive() { LiSendMultiControllerEvent(number, mask, 0, 0, 0, 0, 0, 0, 0) }
+            }
+        }
+    }
+
+    func sendVirtual(_ state: GamepadState) {
+        queue.async { [self] in sendVirtualNow(state, force: false) }
+    }
+
+    private func sendVirtualNow(_ state: GamepadState, force: Bool) {
+        guard let number = virtualNumber, force || state != virtualLast else { return }
+        virtualLast = state
+        guard isLive() else { return }
+        LiSendMultiControllerEvent(number, mask, state.buttons, state.leftTrigger, state.rightTrigger,
+                                   state.lx, state.ly, state.rx, state.ry)
+    }
+
+    private func announceVirtual(_ number: UInt8) {
+        let buttons: Int32 = A_FLAG | B_FLAG | X_FLAG | Y_FLAG | UP_FLAG | DOWN_FLAG | LEFT_FLAG | RIGHT_FLAG
+            | LB_FLAG | RB_FLAG | PLAY_FLAG | BACK_FLAG | SPECIAL_FLAG | LS_CLK_FLAG | RS_CLK_FLAG
+        LiSendControllerArrivalEvent(number, mask, UInt8(LI_CTYPE_XBOX), UInt32(bitPattern: buttons),
+                                     UInt16(LI_CCAP_ANALOG_TRIGGERS))
     }
 
     /// The PC asks a controller to rumble (library thread).
@@ -173,7 +226,7 @@ final class StreamControllers {
 
     private func send(_ slot: Slot, _ pad: GCExtendedGamepad) {
         guard isLive() else { return }
-        var s = State()
+        var s = GamepadState()
         func on(_ button: GCControllerButtonInput?, _ flag: Int32) {
             if button?.isPressed == true { s.buttons |= flag }
         }

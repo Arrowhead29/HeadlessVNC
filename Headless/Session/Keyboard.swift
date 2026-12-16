@@ -499,6 +499,32 @@ final class SessionCanvasView: UIView {
         }
     }
 
+    /// Sunshine's on-screen game controller, laid over the desktop (touches that miss it still
+    /// reach the desktop). `dedicated`: the phone is only a controller (a TV shows the PC).
+    private var gamepad: OnScreenGamepadView?
+
+    func setGamepad(visible: Bool, dedicated: Bool) {
+        if visible {
+            let pad: OnScreenGamepadView
+            if let gamepad {
+                pad = gamepad
+            } else {
+                pad = OnScreenGamepadView(frame: bounds)
+                pad.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                pad.onChange = { [weak session] state in session?.sendOnScreenGamepad(state) }
+                pad.alpha = 0
+                insertSubview(pad, aboveSubview: screen)
+                gamepad = pad
+                UIView.animate(withDuration: 0.2) { pad.alpha = 1 }
+            }
+            pad.dedicated = dedicated
+        } else if let pad = gamepad {
+            gamepad = nil
+            pad.releaseAll()
+            UIView.animate(withDuration: 0.2, animations: { pad.alpha = 0 }, completion: { _ in pad.removeFromSuperview() })
+        }
+    }
+
     func setKeyboardVisible(_ visible: Bool) {
         if visible {
             if !proxy.isFirstResponder { proxy.becomeFirstResponder() }
