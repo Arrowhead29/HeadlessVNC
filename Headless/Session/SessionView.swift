@@ -8,6 +8,8 @@ struct SessionView: View {
     @State private var usernameInput = ""
     /// iPhone Duo hinge: true = partially open, false = closed/flat, nil = no hinge (or unknown).
     @State private var hingePartiallyOpen: Bool?
+    /// Where the controller-layout panel sits (moved out of the way of controls under it).
+    @State private var editPanelAtBottom = false
 
     var body: some View {
         GeometryReader { outer in
@@ -60,6 +62,21 @@ struct SessionView: View {
                             .transition(.opacity.combined(with: .scale(scale: 0.95, anchor: .topLeading)))
                     }
                 }
+                .overlay(alignment: .top) {
+                    DictationBanner(dictation: model.dictation)
+                        .padding(.top, insets.top + (model.toolbarCollapsed ? 40 : 52))
+                        .padding(.horizontal, 16)
+                }
+                .overlay(alignment: editPanelAtBottom ? .bottom : .top) {
+                    if GamepadLayoutStore.shared.isEditing {
+                        GamepadEditPanel(onDone: { model.finishCustomizingGamepad() }, atBottom: $editPanelAtBottom)
+                            .padding(.horizontal, 16)
+                            .padding(.top, insets.top + 8)
+                            .padding(.bottom, insets.bottom + 8)
+                            .transition(.opacity)
+                    }
+                }
+                .animation(.snappy, value: model.dictation.state)
                 .onAppear { model.applyLaptopPose(laptopPose) }
                 .onChange(of: laptopPose) { _, inPose in model.applyLaptopPose(inPose) }
             }
@@ -369,6 +386,7 @@ struct SessionToolbar: View {
                         model.toggleDeckKeyboard()
                     }
                 }
+                PushToTalkButton(model: model)
                 if model.host.usesSunshine {
                     Button {
                         model.setOnScreenGamepad(!model.onScreenGamepad)
@@ -518,6 +536,20 @@ struct SessionToolbar: View {
                 }
             }
             if model.host.usesSunshine {
+                Section("Controller") {
+                    Button("Customize Controller\u{2026}", systemImage: "slider.horizontal.3") { model.customizeGamepad() }
+                    if GamepadLayoutStore.shared.layouts.count > 1 {
+                        Picker(selection: Binding(get: { GamepadLayoutStore.shared.activeID },
+                                                  set: { GamepadLayoutStore.shared.use($0) })) {
+                            ForEach(GamepadLayoutStore.shared.layouts) { layout in
+                                Text(layout.name).tag(layout.id)
+                            }
+                        } label: {
+                            Label("Controller Layout", systemImage: "square.on.square")
+                        }
+                        .pickerStyle(.menu)
+                    }
+                }
                 Section("Sunshine") {
                     Button("Open Another App\u{2026}", systemImage: "square.grid.2x2") { model.switchApp() }
                     Button("Close App on PC", systemImage: "xmark.app", role: .destructive) { model.quitAppOnPC() }

@@ -33,6 +33,8 @@ final class SessionModel: Identifiable {
     }
     /// Sunshine: the on-screen game controller is showing.
     private(set) var onScreenGamepad = false
+    /// Push-to-talk typing.
+    let dictation = Dictation()
     var toolbarCollapsed = false
     /// Desktop on the top half, PC keyboard or trackpad on the bottom half.
     var laptopMode = UserDefaults.standard.bool(forKey: AppSettings.laptopModeKey)
@@ -180,6 +182,8 @@ final class SessionModel: Identifiable {
 
     /// The session's view is gone for good.
     func close() {
+        dictation.cancel()
+        GamepadLayoutStore.shared.endEditing()
         if let controllerObserver { NotificationCenter.default.removeObserver(controllerObserver) }
         if let controllerGoneObserver { NotificationCenter.default.removeObserver(controllerGoneObserver) }
         controllerObserver = nil
@@ -854,6 +858,7 @@ final class SessionModel: Identifiable {
     /// Sunshine: show or hide the on-screen game controller (it hides the keyboard).
     func setOnScreenGamepad(_ on: Bool) {
         guard on != onScreenGamepad, !on || host.usesSunshine else { return }
+        if !on { finishCustomizingGamepad() }
         withAnimation(.snappy) {
             onScreenGamepad = on
             if on { keyboardVisible = false }
@@ -864,6 +869,47 @@ final class SessionModel: Identifiable {
 
     func sendOnScreenGamepad(_ state: GamepadState) {
         (client as? SunshineClient)?.sendOnScreenGamepad(state)
+    }
+
+    /// Arrange the on-screen controller: drag, resize and hide its controls.
+    func customizeGamepad() {
+        guard host.usesSunshine else { return }
+        setOnScreenGamepad(true)
+        keyboardVisible = false
+        GamepadLayoutStore.shared.beginEditing()
+        withAnimation(.snappy) { toolbarCollapsed = true }
+    }
+
+    func finishCustomizingGamepad() {
+        guard GamepadLayoutStore.shared.isEditing else { return }
+        GamepadLayoutStore.shared.endEditing()
+        withAnimation(.snappy) { toolbarCollapsed = false }
+        Haptics.success()
+    }
+
+    // MARK: Push-to-talk
+
+    /// The mic went down: start listening (unless a quick tap already has it listening).
+    func dictationPressBegan() {
+        guard phase == .connected, !dictation.isListening else { return }
+        dictation.latched = false
+        Haptics.tap()
+        dictation.start()
+    }
+
+    /// The mic came up: a quick tap keeps listening until the next tap; otherwise type what was said.
+    func dictationPressEnded(heldFor: TimeInterval) {
+        if dictation.latched || heldFor >= 0.35 {
+            dictation.stop { [weak self] text in self?.typeDictated(text) }
+            Haptics.tap()
+        } else {
+            dictation.latched = true
+        }
+    }
+
+    private func typeDictated(_ text: String) {
+        guard phase == .connected else { return }
+        typeText(text)
     }
 
     /// Text typed or dictated in the send box, typed on the PC in one go.

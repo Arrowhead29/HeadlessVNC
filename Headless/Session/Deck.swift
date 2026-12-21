@@ -62,6 +62,8 @@ struct DeckView: View {
                     .frame(maxWidth: model.deckKeyboardHidden ? layout.keyboardWidth : layout.trackpadWidth)
                     .overlay(alignment: .topTrailing) {
                         HStack(spacing: 0) {
+                            PushToTalkButton(model: model, width: 40, height: 36, fontSize: 15, weight: .semibold,
+                                             tint: .white.opacity(0.7))
                             // One tap: the whole deck becomes trackpad (and back).
                             Button {
                                 model.toggleDeckKeyboard()

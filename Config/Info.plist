@@ -14,6 +14,10 @@
 	<array>
 		<string>audio</string>
 	</array>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Headless listens while you hold the mic button and types what you say on your computer.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Headless turns what you say into text, on this iPhone when it can, and types it on your computer.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>
